@@ -43,6 +43,7 @@ const caixaMod = await import('../src/logic/caixa.js');
 const comprasLog = await import('../src/logic/compras.js');
 const vendasMan = await import('../src/logic/vendas.js');
 const rtMod = await import('../src/logic/rt.js');
+const canceladasMod = await import('../src/logic/canceladas.js');
 const backupMod = await import('../src/logic/backup.js');
 const nuvemMod = await import('../src/logic/nuvem.js');
 const foto = await import('../src/logic/fotografia.js');
@@ -6394,6 +6395,193 @@ console.log('\n▶ O retrato da base: comprime, volta igual, e não mistura');
   let barrou = false;
   try { backupMod.validarSnapshot({ app: 'outro' }); } catch { barrou = true; }
   ok('e arquivo de outro app não passa', barrou, '');
+}
+
+/**
+ * A FALHA QUE ELA ACHOU, E QUE É A MAIS CARA DO APP ATÉ AQUI.
+ *
+ * "Teve uma nota fiscal que foi cancelada nesse mês, e eu precisava gerar o
+ *  relatório de comissões. Reenviei os relatórios pro aplicativo e o faturamento
+ *  saiu o mesmo. Não teve nenhuma alteração, sendo que deveria, porque em um
+ *  relatório tinha aquela nota fiscal e no outro não teria, porque ela foi
+ *  cancelada."
+ *
+ * Importar notas é upsert: linha do arquivo novo sobrescreve a nota de mesmo
+ * número, e nota que o arquivo novo NÃO traz não é tocada. Ela cancelava no
+ * sistema dela, reenviava o relatório certo, e o número aqui não mexia um
+ * centavo — sem aviso nenhum de que havia uma nota a mais na base do que no
+ * arquivo.
+ *
+ * O conserto não é apagar a nota que faltou: é MARCAR e PERGUNTAR. Porque nota
+ * cancelada tem que continuar visível com o valor, e porque faltar num arquivo
+ * não prova cancelamento — pode ser filtro de exportação.
+ */
+console.log('\n▶ Nota cancelada: reenviar o relatório sem ela TEM que mudar o faturamento');
+{
+  const CAB = 'Número da nota;Data;Razão social;Total;Situação;Vendedor';
+  const COM_TRES = [CAB,
+    '7001;05/11/2027;CLIENTE CAN UM;1.000,00;Autorizada;VENDEDOR CAN',
+    '7002;06/11/2027;CLIENTE CAN DOIS;2.000,00;Autorizada;VENDEDOR CAN',
+    '7003;20/11/2027;CLIENTE CAN TRES;3.000,00;Autorizada;VENDEDOR CAN'].join('\n');
+  /* o mesmo relatório, mesmo período, depois de ela cancelar a 7002 no sistema */
+  const SEM_A_7002 = [CAB,
+    '7001;05/11/2027;CLIENTE CAN UM;1.000,00;Autorizada;VENDEDOR CAN',
+    '7003;20/11/2027;CLIENTE CAN TRES;3.000,00;Autorizada;VENDEDOR CAN'].join('\n');
+
+  await importar('nfs', 'can1.csv', COM_TRES);
+  await link.recalcular();
+  const faixa = { de: '2027-11-01', ate: '2027-11-30' };
+  igual('as três notas entram', (await revenue.resumo(faixa)).total, 6000);
+
+  const { preparo } = await importar('nfs', 'can2.csv', SEM_A_7002);
+  await link.recalcular();
+
+  /**
+   * O APP NÃO CANCELA POR DEDUÇÃO. O faturamento continua 6.000 — e é correto
+   * que continue, porque o app não sabe se o arquivo veio filtrado. O que ele
+   * NÃO pode mais fazer é ficar calado.
+   */
+  igual('o faturamento não muda sozinho, porque o app não adivinha',
+    (await revenue.resumo(faixa)).total, 6000);
+  ok('mas a importação AVISA que uma nota da base não veio no arquivo',
+    preparo.avisos.some((a) => /NÃO (VEIO|VIERAM) neste arquivo/.test(a)),
+    JSON.stringify(preparo.avisos));
+
+  const p1 = await canceladasMod.painel({ mes: '2027-11' });
+  igual('e ela aparece na fila de decisão, uma só', p1.sumidas.length, 1);
+  igual('com o número certo', p1.sumidas[0].numero, '7002');
+  igual('o valor na frente, para decidir sem abrir outra tela', p1.sumidas[0].valor, 2000);
+  igual('e o cliente também', p1.sumidas[0].clienteNome, 'CLIENTE CAN DOIS');
+  igual('a fila diz de que arquivo ela faltou', p1.sumidas[0].sumiuDoRelatorio.de, '2027-11-05');
+  igual('até que dia aquele arquivo ia', p1.sumidas[0].sumiuDoRelatorio.ate, '2027-11-20');
+
+  /* AGORA O TOQUE DELA — e é aqui que o número tem de mexer */
+  const comAntes = await commission.calcular('2027-11');
+  const r = await canceladasMod.cancelarMuitas([p1.sumidas[0].id], 'cancelada no sistema');
+  igual('uma nota marcada', r.quantidade, 1);
+  igual('somando o valor dela', r.valor, 2000);
+  igual('O FATURAMENTO MUDA', (await revenue.resumo(faixa)).total, 4000);
+
+  const comDepois = await commission.calcular('2027-11');
+  igual('e a comissão também, sem reimportar nada',
+    comDepois.faturamentoAtribuido, comAntes.faturamentoAtribuido - 2000);
+  ok('a comissão a pagar diminui', comDepois.total < comAntes.total,
+    `${comDepois.total} vs ${comAntes.total}`);
+
+  /* a nota NÃO foi apagada: ela continua visível, com valor */
+  const p2 = await canceladasMod.painel({ mes: '2027-11' });
+  igual('a fila fica vazia depois de decidir', p2.sumidas.length, 0);
+  igual('e a nota aparece na lista de canceladas',
+    p2.canceladas.filter((n) => n.numero === '7002').length, 1);
+  igual('dizendo que foi ela quem marcou',
+    p2.canceladas.find((n) => n.numero === '7002').quem.quem, 'manual');
+  igual('o mês mostra quanto saiu por cancelamento', p2.doMes.cancelado, 2000);
+  igual('ao lado do que ficou valendo', p2.doMes.valido, 4000);
+
+  /* e dá para voltar atrás */
+  await canceladasMod.reativar(p2.canceladas.find((n) => n.numero === '7002').id);
+  igual('desmarcar devolve a venda ao faturamento', (await revenue.resumo(faixa)).total, 6000);
+
+  /**
+   * A MARCA SAI QUANDO A NOTA VOLTA NO ARQUIVO.
+   *
+   * Senão ela resolveria a fila hoje e a mesma nota reapareceria amanhã como
+   * "sumiu", depois de um arquivo que a trouxe.
+   */
+  await importar('nfs', 'can3.csv', SEM_A_7002);
+  igual('a nota volta para a fila quando falta de novo',
+    (await canceladasMod.painel({ mes: '2027-11' })).sumidas.length, 1);
+  await importar('nfs', 'can4.csv', COM_TRES);
+  igual('e sai da fila quando o arquivo volta a trazê-la',
+    (await canceladasMod.painel({ mes: '2027-11' })).sumidas.length, 0);
+
+  /**
+   * FORA DA JANELA DO ARQUIVO, O APP NÃO OPINA.
+   *
+   * O relatório dela vai de 05 a 20 de novembro. Uma nota de dezembro não
+   * "sumiu" dele: ele nunca teve como trazê-la.
+   */
+  await store.nfs.salvar({
+    id: 'nf_fora', numero: '7500', dataEmissao: '2027-12-10', mes: '2027-12',
+    valorTotal: 9000, valorProdutos: 9000, clienteNome: 'CLIENTE DEZEMBRO',
+    status: 'autorizada', operacao: 'saida', devolucao: false, devolucaoDeCompra: false,
+    origem: 'relatorio', importacaoId: 'imp_velha',
+  });
+  await importar('nfs', 'can5.csv', SEM_A_7002);
+  const p3 = await canceladasMod.painel({ mes: '2027-12' });
+  igual('nota de outro mês não entra na fila', p3.sumidas.filter((n) => n.numero === '7500').length, 0);
+
+  /**
+   * NOTA QUE NÃO VEM DE RELATÓRIO NÃO TEM POR QUE ESTAR NO RELATÓRIO.
+   *
+   * A do XML e a lançada à mão no outro CNPJ seriam acusadas de sumidas em toda
+   * importação — e cancelar uma delas por isso seria apagar faturamento de
+   * verdade.
+   */
+  await store.nfs.salvar({
+    id: 'nf_xml', numero: '7600', dataEmissao: '2027-11-10', mes: '2027-11',
+    valorTotal: 5000, valorProdutos: 5000, clienteNome: 'CLIENTE DO XML',
+    status: 'autorizada', operacao: 'saida', devolucao: false, devolucaoDeCompra: false,
+    origem: 'nfe', importacaoId: 'imp_xml',
+  });
+  await importar('nfs', 'can6.csv', SEM_A_7002);
+  const p4 = await canceladasMod.painel({ mes: '2027-11' });
+  igual('nota de XML não é acusada de ter sumido do relatório',
+    p4.sumidas.filter((n) => n.numero === '7600').length, 0);
+  igual('e a 7002 continua sendo acusada, porque essa é de relatório',
+    p4.sumidas.filter((n) => n.numero === '7002').length, 1);
+
+  /* o caminho curto: ela sabe o número */
+  const achados = await canceladasMod.procurar('7003');
+  igual('buscar pelo número acha a nota', achados.length, 1);
+  igual('com cliente e valor', achados[0].valor, 3000);
+  igual('e diz que ela está valendo', achados[0].status, 'autorizada');
+
+  /**
+   * O QUE O ARQUIVO CANCELOU, O ARQUIVO DESFAZ.
+   *
+   * Deixar ela desmarcar uma nota que o relatório trouxe como cancelada seria
+   * um botão que mente: a próxima importação cancelaria de novo.
+   */
+  await importar('nfs', 'can7.csv', [CAB,
+    '7001;05/11/2027;CLIENTE CAN UM;1.000,00;Cancelada;VENDEDOR CAN',
+    '7003;20/11/2027;CLIENTE CAN TRES;3.000,00;Autorizada;VENDEDOR CAN'].join('\n'));
+  const p5 = await canceladasMod.painel({ mes: '2027-11' });
+  const doArquivo = p5.canceladas.find((n) => n.numero === '7001');
+  igual('o arquivo cancelando a nota marca ela', doArquivo.quem.quem, 'arquivo');
+  let barrou = false;
+  try { await canceladasMod.reativar(doArquivo.id); } catch { barrou = true; }
+  ok('e o app recusa desfazer o que não foi ela quem marcou', barrou, '');
+
+  /**
+   * MUITA NOTA SUMINDO DE UMA VEZ NÃO É MUITO CANCELAMENTO: é arquivo filtrado.
+   *
+   * Oferecer "cancelar todas" sem dizer isso seria ajudar ela a apagar meio mês
+   * de faturamento num toque.
+   */
+  await canceladasMod.naoFoiCancelada(p5.sumidas.map((n) => n.id));
+  for (let i = 1; i <= 8; i += 1) {
+    await store.nfs.salvar({
+      id: `nf_lote${i}`, numero: `78${i}0`, dataEmissao: '2027-11-12', mes: '2027-11',
+      valorTotal: 1000, valorProdutos: 1000, clienteNome: `CLIENTE LOTE ${i}`,
+      status: 'autorizada', operacao: 'saida', devolucao: false, devolucaoDeCompra: false,
+      origem: 'relatorio', importacaoId: 'imp_velha',
+    });
+  }
+  await importar('nfs', 'can8.csv', SEM_A_7002);
+  const p6 = await canceladasMod.painel({ mes: '2027-11' });
+  ok('oito notas na fila de uma vez', p6.sumidas.length >= 8, String(p6.sumidas.length));
+  ok('e o app diz que isso parece arquivo filtrado, não oito cancelamentos',
+    p6.pareceArquivoFiltrado != null && p6.pareceArquivoFiltrado.quantidade >= 8,
+    JSON.stringify(p6.pareceArquivoFiltrado));
+
+  /* limpeza: estas notas não são de nenhum outro teste */
+  for (const nf of await store.nfs.listar()) {
+    if (/^(7\d\d\d|78\d0)$/.test(nf.numero || '') || ['nf_fora', 'nf_xml'].includes(nf.id)) {
+      await store.nfs.remover(nf.id);
+    }
+  }
+  await link.recalcular();
 }
 
 console.log(`\n${falhou ? '❌' : '✅'} ${passou} verificações passaram, ${falhou} falharam\n`);

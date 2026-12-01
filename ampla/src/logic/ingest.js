@@ -13,7 +13,7 @@
  *  4. o que foi ajustado à mão no app é preservado numa reimportação.
  */
 
-import { parseNumber, parseAnyDate, monthKey, today, money } from '../core/format.js';
+import { parseNumber, parseAnyDate, monthKey, today, money, formatDate } from '../core/format.js';
 import { normalize, key as chaveTexto, digits, docNumber, uid, hashString, cents } from '../core/util.js';
 import { FONTES } from '../data/sources.js';
 import { rowsToObjects } from '../core/files/read.js';
@@ -425,6 +425,68 @@ async function substituirMesDoRelatorio(preparo, lote) {
   return {
     linhas: sobras.length,
     valor: cents(sobras.reduce((a, l) => a + (l.valorTotal || 0), 0)),
+  };
+}
+
+/**
+ * A NOTA QUE ESTAVA NA BASE E NÃO VEIO NO ARQUIVO NOVO.
+ *
+ * "Teve uma nota fiscal que foi cancelada nesse mês. Reenviei os relatórios e o
+ *  faturamento saiu o mesmo. Não teve nenhuma alteração, sendo que deveria,
+ *  porque em um relatório tinha aquela nota fiscal e no outro não teria."
+ *
+ * Não tinha como ter. Importar notas é upsert: cada linha do arquivo novo
+ * sobrescreve a nota de mesmo número, e nota que o arquivo novo não traz não é
+ * tocada. Ela ficava lá, autorizada, somando — e reenviar o relatório certo não
+ * mudava um centavo.
+ *
+ * O relatório por produto é substituído de verdade: o mês sai inteiro e entra
+ * inteiro. Aqui não dá para fazer o mesmo, e não é preguiça:
+ *
+ *   - nota não se apaga. Cancelada tem que continuar visível, com valor, para
+ *     ela conferir — e o par cancelada-e-reemitida só faz sentido com as duas
+ *     na tela;
+ *   - sumir de um arquivo não prova cancelamento. Pode ser filtro de vendedor,
+ *     filtro de situação, ou período mais curto do que ela pensou ao exportar;
+ *   - e tem nota que não vem de relatório nenhum (XML, lançamento à mão do
+ *     outro CNPJ). Essas não têm por que estar no arquivo.
+ *
+ * Então o app não apaga e não adivinha: ele MARCA e pergunta, na tela de notas
+ * canceladas, com número, data, cliente e valor na frente. Um toque resolve.
+ *
+ * A janela é a do próprio arquivo — da data mais antiga à mais nova que ele
+ * trouxe. Fora dela o app não opina, porque não tem como saber se o arquivo
+ * cobria aquele dia.
+ */
+async function marcarSumidasDoRelatorio(preparo, lote) {
+  if (preparo.fonteId !== 'nfs') return null;
+  const novas = lote.nfs || [];
+  const datas = novas.map((nf) => nf.dataEmissao).filter(Boolean).sort();
+  if (datas.length < 2) return null;
+  const de = datas[0];
+  const ate = datas[datas.length - 1];
+  const vieram = new Set(novas.map((nf) => nf.id));
+
+  const existentes = await db.getAll('nfs');
+  const sumidas = existentes.filter((nf) => nf.dataEmissao
+    && nf.dataEmissao >= de && nf.dataEmissao <= ate
+    && nf.origem === 'relatorio'
+    && nf.status === 'autorizada'
+    && nf.importacaoId && nf.importacaoId !== preparo.id
+    && !vieram.has(nf.id));
+  if (!sumidas.length) return null;
+
+  await store.nfs.salvarMuitos(sumidas.map((nf) => ({
+    ...nf,
+    sumiuDoRelatorio: {
+      de, ate, fonteId: preparo.fonteId, importacaoId: preparo.id, em: today(),
+    },
+  })));
+  return {
+    quantidade: sumidas.length,
+    valor: cents(sumidas.reduce((a, nf) => a + Math.abs(nf.valorTotal ?? nf.valorProdutos ?? 0), 0)),
+    de,
+    ate,
   };
 }
 
@@ -1762,6 +1824,14 @@ function preservar(nome, antigo, novo) {
   for (const [k, v] of Object.entries(antigo)) {
     if (v != null && (out[k] == null || out[k] === '') && !k.startsWith('__')) out[k] = v;
   }
+  /**
+   * A NOTA VEIO NESTE ARQUIVO, ENTÃO ELA NÃO SUMIU DE ARQUIVO NENHUM.
+   *
+   * Depois do laço acima de propósito: aquele laço existe para o cadastro não
+   * voltar para null, e devolveria a marca velha justamente na importação que
+   * prova que ela não vale mais.
+   */
+  if (nome === 'nfs') out.sumiuDoRelatorio = null;
   out.__acao = novo.__acao;
   return out;
 }
@@ -1819,6 +1889,19 @@ export async function confirmar(preparo, { observacao = null } = {}) {
    * o que veio neste arquivo acabou de receber o id DESTA importação. O que
    * ficou no mês com id de outra importação é sobra do arquivo anterior.
    */
+  const desaparecidas = await marcarSumidasDoRelatorio(preparo, lote);
+  if (desaparecidas) {
+    preparo.avisos.push(
+      `${desaparecidas.quantidade} ${desaparecidas.quantidade === 1 ? 'nota que estava' : 'notas que estavam'} `
+      + `na base entre ${formatDate(desaparecidas.de)} e ${formatDate(desaparecidas.ate)}, somando `
+      + `${money(desaparecidas.valor)}, NÃO ${desaparecidas.quantidade === 1 ? 'VEIO' : 'VIERAM'} neste arquivo. Se `
+      + `${desaparecidas.quantidade === 1 ? 'foi cancelada' : 'foram canceladas'}, é só dizer: abra NOTAS CANCELADAS no `
+      + `menu e marque — o faturamento e a comissão do mês já saem sem ${desaparecidas.quantidade === 1 ? 'ela' : 'elas'}. `
+      + `Enquanto você não disser, ${desaparecidas.quantidade === 1 ? 'ela continua' : 'elas continuam'} contando, porque `
+      + 'sumir de um arquivo também pode ser filtro de exportação.',
+    );
+  }
+
   const substituicao = await substituirMesDoRelatorio(preparo, lote);
   if (substituicao) {
     preparo.avisos.push(

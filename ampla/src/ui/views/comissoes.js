@@ -7,6 +7,7 @@
 import { h } from '../../core/dom.js';
 import { navigate, href, refresh } from '../../core/router.js';
 import * as commission from '../../logic/commission.js';
+import * as canceladasMod from '../../logic/canceladas.js';
 import * as store from '../../core/store.js';
 import { todasAsEmpresas } from '../../logic/vendas.js';
 import { definirTitulo } from '../shell.js';
@@ -27,6 +28,17 @@ export async function telaComissoes({ query }) {
     store.pendencias.listar(),
     todasAsEmpresas(),
   ]);
+  /**
+   * A NOTA QUE SUMIU DO RELATÓRIO APARECE AQUI, porque é aqui que ela estava
+   * quando descobriu o problema:
+   *
+   * "Teve uma nota fiscal que foi cancelada nesse mês, e eu precisava gerar o
+   *  relatório de comissões."
+   *
+   * Mandar ela procurar outra tela no menu seria repetir o erro em versão
+   * nova: o aviso tem de estar onde a conta é feita.
+   */
+  const sumidas = (await canceladasMod.painel()).sumidas.filter((n) => n.mes === mes);
   /**
    * A COMISSÃO É O LUGAR ONDE A NOTA REPETIDA CUSTA DINHEIRO.
    *
@@ -67,6 +79,19 @@ export async function telaComissoes({ query }) {
         label: 'Vendedores', valor: String(calculo.vendedores.length), icone: '👥',
         nota: `${calculo.linhas.length} linhas calculadas`,
       })),
+
+    sumidas.length > 0 && h('button.aviso.aviso--atencao', {
+      style: { width: '100%' }, onClick: () => navigate(`/canceladas?m=${mes}`),
+    },
+    h('div.crescer', { style: { textAlign: 'left' } },
+      h('strong', sumidas.length === 1
+        ? `A NF ${sumidas[0].numero} não veio no último relatório`
+        : `${sumidas.length} notas deste mês não vieram no último relatório`),
+      h('div.mini', `${money(sumidas.reduce((a, n) => a + n.valor, 0))} que `
+        + `${sumidas.length === 1 ? 'continuam' : 'CONTINUAM'} nesta comissão. Se `
+        + `${sumidas.length === 1 ? 'foi cancelada' : 'foram canceladas'}, diga aqui — o cálculo `
+        + 'muda na hora.')),
+    h('span', '›')),
 
     repetidas.length > 0 && h('button.aviso.aviso--atencao', {
       style: { width: '100%' }, onClick: () => navigate(href('/conciliacao', { t: 'nf_repetida' })),

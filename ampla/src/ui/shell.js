@@ -42,6 +42,7 @@ export const OUTRAS = [
   { path: '/margem', icone: '📐', label: 'Margem e frete', titulo: 'Margem e frete' },
   { path: '/dre', icone: '📋', label: 'DRE gerencial', titulo: 'DRE gerencial' },
   { path: '/compras', icone: '🛒', label: 'Compras e meta', titulo: 'Compras' },
+  { path: '/canceladas', icone: '🚫', label: 'Notas canceladas', titulo: 'Notas canceladas' },
   { path: '/conciliacao/nomes', icone: '👥', label: 'Juntar nomes de vendedor', titulo: 'Um nome, um vendedor' },
   { path: '/produtos', icone: '📦', label: 'Produtos e curva ABC', titulo: 'Produtos e curva ABC' },
   { path: '/clientes', icone: '👥', label: 'Clientes', titulo: 'Clientes' },

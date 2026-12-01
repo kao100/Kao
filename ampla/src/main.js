@@ -19,6 +19,7 @@ import { telaComercial, telaVendedor } from './ui/views/comercial.js';
 import { telaVendas } from './ui/views/vendas.js';
 import { telaProdutos, telaProduto } from './ui/views/produtos.js';
 import { telaComissoes } from './ui/views/comissoes.js';
+import { telaCanceladas } from './ui/views/canceladas.js';
 import { telaConciliacao, telaVendedores, telaNomes } from './ui/views/conciliacao.js';
 import { telaRt } from './ui/views/rt.js';
 import { telaArquivos, telaImportar } from './ui/views/arquivos.js';
@@ -65,6 +66,7 @@ const ROTAS = [
   { path: '/produtos', view: telaProdutos, titulo: 'Produtos e curva ABC' },
   { path: '/produtos/:id', view: telaProduto, titulo: 'Produto' },
   { path: '/comissoes', view: telaComissoes, titulo: 'Comissão' },
+  { path: '/canceladas', view: telaCanceladas, titulo: 'Notas canceladas' },
   { path: '/rt', view: telaRt, titulo: 'RT (indicação)' },
   /**
    * A tela de pendências não é uma aba: é o destino de um aviso. Ela só aparece
