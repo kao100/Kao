@@ -254,11 +254,12 @@ function emptyDay(date) {
  * A promessa é cumprida com 30 minutos ou mais.
  */
 export async function recomputeDay(date) {
-  const [ses, cds, fbs, existing] = await Promise.all([
+  const [ses, cds, fbs, existing, plan] = await Promise.all([
     db.getAllByIndex('sessions', 'byDate', date),
     db.getAllByIndex('cardio', 'byDate', date),
     db.getAllByIndex('football', 'byDate', date),
     db.get('dailyLog', date),
+    db.get('dayPlan', date),
   ]);
 
   const row = existing || emptyDay(date);
@@ -280,6 +281,8 @@ export async function recomputeDay(date) {
   row.sources = sources;
   row.minutes = Math.round(sum(sources, (s) => s.minutes));
   row.promiseMet = row.minutes >= 30;
+  // descanso completo é escolha consciente: não conta, mas também não quebra
+  row.restDay = plan?.rest === true;
   row.updatedAt = Date.now();
   await db.put('dailyLog', row);
   return row;
@@ -403,8 +406,10 @@ export async function promiseStreak(referenceDate = today()) {
   let cursor = referenceDate;
   // O dia de hoje só quebra a sequência depois que ele termina.
   if (!map.get(cursor)?.promiseMet) cursor = shiftDay(cursor, -1);
-  while (map.get(cursor)?.promiseMet) {
-    streak += 1;
+  // dia de descanso completo é neutro: não soma nem quebra
+  let guard = 3650;
+  while (guard-- > 0 && (map.get(cursor)?.promiseMet || map.get(cursor)?.restDay)) {
+    if (map.get(cursor)?.promiseMet) streak += 1;
     cursor = shiftDay(cursor, -1);
   }
   const best = longestStreak(rows);

@@ -7,11 +7,23 @@
  * estiver atrás do publicado, o app está desatualizado, e não é adivinhação.
  */
 
-export const APP_VERSION = 'kao-v18';
-export const APP_DATE = '2026-11-05';
+export const APP_VERSION = 'kao-v19';
+export const APP_DATE = '2026-12-09';
 
 /** Mais recente primeiro. */
 export const CHANGELOG = [
+  {
+    version: 'kao-v19',
+    date: '2026-12-09',
+    items: [
+      'Programa novo: 12 semanas do Time Híbrido em três etapas (Base, Consolidação, Alvo), com as repetições de cada semana da planilha e 23 exercícios novos com o vídeo original.',
+      'Semana nova: seg peito/ombros/bíceps + corrida · ter pernas moderado · qua costas/tríceps · qui futebol · sex peito/costas/ombros · sáb pernas · dom braços + cardio leve (opcional).',
+      'Técnicas no modo treino: pirâmide, drop-set e "6 pesado + 12 leve" com cada etapa registrada, bi-set com navegação automática e cronômetro de Tabata.',
+      'Corrida guiada da planilha (progressão 3 km) com zonas, as SUAS velocidades (aprendidas do que você registra), distância e ritmo.',
+      'Sem perguntas sobre o joelho e sem futebol no domingo. Futebol em outro dia e descanso completo em um toque.',
+      'Progressão por desempenho: meta da semana calculada do seu 1RM estimado, alerta de carga travada e de queda de rendimento. Compensação parcial de volume quando um treino foi mais curto.',
+    ],
+  },
   {
     version: 'kao-v18',
     date: '2026-11-05',

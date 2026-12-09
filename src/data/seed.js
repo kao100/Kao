@@ -9,11 +9,15 @@
 
 import * as store from '../core/store.js';
 import { EXERCISES } from './exercises.js';
-import { ALL_TEMPLATES, CARDIO_PLANS } from './program.js';
+import { ALL_TEMPLATES as BASE_TEMPLATES, CARDIO_PLANS } from './program.js';
+import { HYBRID_TEMPLATES, LEGACY_TEMPLATE_IDS, DEFAULT_RUN_SPEEDS } from './hybrid.js';
+import { today, weekStart } from '../core/format.js';
+
+const ALL_TEMPLATES = [...BASE_TEMPLATES, ...HYBRID_TEMPLATES.map(({ _order, ...t }) => t)];
 import { BUILTIN_GYM_EQUIPMENT, REMOVED_DUPLICATE_EQUIPMENT } from './gym-equipment.js';
 import { BUILTIN_FOODS } from './foods.js';
 
-export const SEED_VERSION = 8;
+export const SEED_VERSION = 9;
 
 export const DEFAULT_PROFILE = {
   name: '',
@@ -171,6 +175,10 @@ export async function seedIfNeeded() {
 
   // Fotos das máquinas da academia (idempotente: só adiciona o que falta).
   const addedEquipment = await seedGymEquipment();
+
+  // Programa híbrido de 12 semanas (Time Híbrido): uma vez só, em qualquer
+  // aparelho — novo ou vindo de uma versão anterior.
+  await ensureHybridProgram();
 
   // Tabela de alimentos (mesma regra: só adiciona o que falta).
   const addedFoods = await seedFoods();
@@ -436,4 +444,46 @@ async function seedGymEquipment() {
     .map((e) => ({ ...e, createdAt: Date.now(), updatedAt: Date.now() }));
   if (rows.length) await store.equipment.saveMany(rows);
   return rows.length;
+}
+
+/**
+ * Liga o programa híbrido de 12 semanas.
+ *
+ * Não destrutivo: os treinos antigos são ARQUIVADOS (somem da semana, ficam
+ * no banco), e nenhum histórico é tocado — sessões, séries, cardio, futebol,
+ * dor no joelho, medidas e fotos continuam onde estão.
+ *
+ * Também desliga o que você pediu para tirar: perguntas sobre o joelho antes
+ * dos treinos e o futebol recorrente de domingo.
+ */
+async function ensureHybridProgram() {
+  const settings = (await store.settings.get()) || {};
+  if (settings.hybrid?.initialized) return;
+
+  const templates = await store.templates.all();
+  const archive = templates
+    .filter((t) => LEGACY_TEMPLATE_IDS.includes(t.id) && !t.archived)
+    .map((t) => ({ ...t, archived: true, archivedReason: 'Substituído pelo programa Time Híbrido (v19).' }));
+  if (archive.length) await store.templates.saveMany(archive);
+
+  // fotos que agora têm o exercício certo no programa
+  const equipment = await store.equipment.all();
+  const MOVE = { 'eq-graviton': ['pull-up', 'assisted-pull-up'], 'eq-smith-machine': ['box-squat', 'smith-squat'] };
+  for (const row of equipment) {
+    const mv = MOVE[row.id];
+    if (mv && row.builtin && row.exerciseId === mv[0]) {
+      await store.db.put('equipment', { ...row, exerciseId: mv[1], useAsPrimary: true, updatedAt: Date.now() });
+    }
+  }
+
+  await store.settings.save({
+    hybrid: { initialized: true, startDate: weekStart(today()), cycle: 1, cycles: [] },
+    runSpeeds: settings.runSpeeds || DEFAULT_RUN_SPEEDS,
+    kneeTracking: false,
+    askKneeBeforeLegsAndFootball: false,
+    fcMax: settings.fcMax ?? null,
+  });
+
+  const profile = (await store.profile.get()) || {};
+  await store.profile.save({ football: { ...(profile.football || {}), thursdayFixed: true, sundayOptional: false } });
 }
