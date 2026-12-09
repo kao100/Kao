@@ -1,19 +1,25 @@
 /**
- * Planejamento do dia.
+ * Planejamento do dia — programa híbrido de 12 semanas (Time Híbrido).
  *
- * Regras do programa:
- *  - quinta-feira: futebol por padrão (só não acontece se você marcar que não teve);
- *  - domingo: o app pergunta se vai ter futebol;
- *  - sábado: se houver futebol confirmado no domingo, o treino pesado de pernas
- *    é substituído por recuperação ativa/cardio leve;
- *  - nunca existe dia parado: se nada estiver programado, entra a atividade da
- *    promessa (30 minutos).
+ * Semana: seg peito/ombros/bíceps (+ corrida) · ter pernas moderado ·
+ * qua costas/tríceps · qui FUTEBOL · sex peito/costas/ombros · sáb pernas ·
+ * dom braços + cardio leve (opcional).
+ *
+ * Regras:
+ *  - quinta é futebol (só some se você marcar que não teve);
+ *  - domingo NÃO tem mais futebol recorrente, e o app não pergunta;
+ *  - futebol em outro dia: você registra ("⚽ Futebol hoje") e o app adapta —
+ *    o futebol vira o treino de perna do dia, e o dia seguinte de pernas fica
+ *    mais leve;
+ *  - nunca pernas na quarta; nenhum treino perdido é acumulado no dia seguinte;
+ *  - descanso completo: um toque, sem quebrar a sequência.
  */
 
 import * as store from '../core/store.js';
 import { dayKey, addDays, DAY_LABEL, today } from '../core/format.js';
 import { EQUIP_LABEL } from '../data/exercises.js';
-import { exercisePermission, kneeStatus } from './knee.js';
+import { exercisePermission } from './knee.js';
+import { PROGRAM_ID, programWeek, itemForWeek, buildProgramCardio, mondaySlot } from '../data/hybrid.js';
 
 export const BLOCK_KIND = {
   strength: { label: 'Musculação', icon: '🏋️', accent: 'volt' },
@@ -23,102 +29,88 @@ export const BLOCK_KIND = {
   walk: { label: 'Caminhada', icon: '🚶', accent: 'cardio' },
 };
 
+const LOWER = ['Quadríceps', 'Posterior de coxa', 'Glúteos', 'Panturrilha'];
+
+/** Plano de cardio por id: os do programa são gerados, os demais vêm dos Ajustes. */
+export function resolveCardioPlan(id, settings) {
+  if (!id) return null;
+  if (String(id).startsWith('th-')) return buildProgramCardio(id, settings?.runSpeeds);
+  return (settings?.cardioPlans || []).find((p) => p.id === id) || null;
+}
+
+/** Semana do programa para uma data (ou null se o programa não estiver ligado). */
+export async function programWeekFor(date) {
+  const settings = await store.settings.get();
+  return programWeek(date, settings?.hybrid?.startDate);
+}
+
 /**
  * Monta o plano de um dia.
  * @returns {Promise<{
- *   date: string, dayKey: string, dayLabel: string,
- *   blocks: Array, question: object|null, notes: string[],
- *   footballConfirmed: boolean|null, needsKneeCheck: boolean
+ *   date: string, dayKey: string, dayLabel: string, blocks: Array,
+ *   question: null, notes: string[], footballConfirmed: boolean|null,
+ *   needsKneeCheck: false, location: string, hasHomeVersion: boolean,
+ *   programWeek: object|null, isRest: boolean, footballToday: boolean
  * }>}
  */
 export async function planForDate(date) {
   const key = dayKey(date);
-  const [templates, settings, plan, sundayPlan, thursdayPlan] = await Promise.all([
+  const yesterday = addDays(date, -1);
+  const [allTemplates, settings, plan, planYesterday, footballYesterdayRows] = await Promise.all([
     store.templates.byDay(key),
     store.settings.get(),
     store.dayPlan.get(date),
-    key === 'sat' ? store.dayPlan.get(addDays(date, 1)) : null,
-    key === 'thu' ? store.dayPlan.get(date) : null,
+    store.dayPlan.get(yesterday),
+    store.football.byDate(yesterday),
   ]);
-
-  const cardioPlans = settings?.cardioPlans || [];
   const notes = [];
-  let question = null;
-  let footballConfirmed = null;
+  const pw = programWeek(date, settings?.hybrid?.startDate);
 
   /* ---------- academia ou casa ---------- */
   const location = plan?.location === 'home' ? 'home' : 'gym';
-  const hasHomeVersion = templates.some((t) => t.mode === 'home');
-  // templates sem `mode` (futebol, recuperação) valem para os dois lugares
-  const templatesHere = templates.filter((t) => !t.mode || t.mode === location);
-  if (location === 'home') {
+  const program = allTemplates.filter((t) => t.programId === PROGRAM_ID && (!pw || t.phase === pw.phase.n));
+  const legacy = allTemplates.filter((t) => t.programId !== PROGRAM_ID);
+  const homeVersions = legacy.filter((t) => t.mode === 'home' && t.condition !== 'football-sunday');
+  const hasHomeVersion = homeVersions.length > 0;
+  let chosen;
+  if (location === 'home' && hasHomeVersion) {
+    chosen = homeVersions;
     notes.push('Modo "em casa": treino com peso do corpo, sem depender da academia.');
     if (settings?.homeEquipment && settings.homeEquipment.pullUpBar === false) {
       notes.push('Você marcou que não tem barra fixa: use "Trocar máquina" nos exercícios de barra — a remada invertida e a remada com mochila substituem.');
     }
-  }
-
-  /* ---------- decisão sobre futebol ---------- */
-  if (key === 'thu') {
-    footballConfirmed = plan?.football ?? true; // padrão: tem futebol
-    if (plan?.football === false) {
-      notes.push('Futebol de quinta marcado como cancelado. O plano B mantém a promessa do dia.');
-    }
-  } else if (key === 'sun') {
-    footballConfirmed = plan?.football ?? null;
-    if (footballConfirmed === null) {
-      question = {
-        id: 'football-today',
-        text: 'Vai ter futebol hoje?',
-        target: date,
-        field: 'football',
-      };
-    }
-  } else if (key === 'sat') {
-    const tomorrow = addDays(date, 1);
-    const answer = sundayPlan?.football ?? null;
-    if (answer === null) {
-      question = {
-        id: 'football-tomorrow',
-        text: 'Você pretende jogar futebol amanhã?',
-        target: tomorrow,
-        field: 'football',
-        hint: 'A resposta ajusta o treino de hoje para não chegar com as pernas cansadas no jogo.',
-      };
-    }
-  }
-
-  /* ---------- seleção dos templates do dia ---------- */
-  let chosen = [];
-  if (key === 'sat') {
-    const footballTomorrow = sundayPlan?.football ?? null;
-    if (footballTomorrow === true) {
-      chosen = templatesHere.filter((t) => t.condition === 'football-sunday');
-      notes.push('Futebol confirmado para amanhã: o treino pesado de pernas foi substituído por recuperação ativa para preservar as pernas.');
-    } else if (footballTomorrow === false) {
-      chosen = templatesHere.filter((t) => t.condition === 'no-football-sunday');
-    } else {
-      // sem resposta ainda: mostra o padrão (Lower B), mas avisa
-      chosen = templatesHere.filter((t) => t.condition === 'no-football-sunday');
-      notes.push('Responda sobre o futebol de amanhã para o app ajustar o treino de hoje.');
-    }
-  } else if (key === 'sun') {
-    if (footballConfirmed === true) chosen = templatesHere.filter((t) => t.condition === 'football-sunday');
-    else if (footballConfirmed === false) chosen = templatesHere.filter((t) => t.condition === 'no-football-sunday');
-    else chosen = [];
-  } else if (key === 'thu') {
-    chosen = footballConfirmed === false ? [] : templatesHere.filter((t) => t.kind === 'football' || !t.condition);
   } else {
-    chosen = templatesHere.filter((t) => !t.condition);
+    chosen = program.length ? program : legacy.filter((t) => t.mode !== 'home' && t.kind !== 'football' && !t.condition);
   }
 
-  if (!chosen.length) chosen = templatesHere.filter((t) => !t.condition && t.kind !== 'football');
+  /* ---------- futebol ---------- */
+  const footballTemplate = legacy.find((t) => t.kind === 'football' && !t.condition);
+  let footballToday = false;
+  if (key === 'thu') footballToday = plan?.football !== false;
+  else footballToday = plan?.football === true;
+  if (key === 'thu' && plan?.football === false) {
+    notes.push('Futebol de quinta marcado como cancelado. Nenhum treino é acumulado: faça uma atividade leve para a promessa do dia.');
+  }
+
+  /* ---------- descanso completo ---------- */
+  if (plan?.rest === true) {
+    return {
+      date, dayKey: key, dayLabel: DAY_LABEL[key], blocks: [], question: null,
+      notes: ['Dia de descanso completo. Ele não quebra a sua sequência.'],
+      footballConfirmed: false, needsKneeCheck: false, location, hasHomeVersion,
+      programWeek: pw, isRest: true, footballToday: false,
+    };
+  }
 
   /* ---------- blocos ---------- */
   const [exMap, guidance] = await Promise.all([store.exercises.map(), store.activeMedicalGuidance()]);
+  const footballYesterday = footballYesterdayRows.length > 0
+    || (dayKey(yesterday) === 'thu' ? planYesterday?.football !== false : planYesterday?.football === true);
+
   const annotate = (tpl) => ({
     ...tpl,
-    items: (tpl.items || []).map((it) => {
+    items: (tpl.items || []).map((raw) => {
+      const it = itemForWeek(raw, tpl.programId === PROGRAM_ID ? pw : null);
       const ex = exMap.get(it.exerciseId);
       return {
         ...it,
@@ -130,16 +122,33 @@ export async function planForDate(date) {
   });
 
   const blocks = [];
+  if (footballToday) {
+    blocks.push({
+      type: 'football', templateId: footballTemplate?.id || 'tpl-futebol',
+      title: 'Futebol society', subtitle: key === 'thu' ? 'Quinta fixa — conta como cardio de alta intensidade' : 'Futebol extra registrado para hoje',
+      icon: '⚽', accent: 'ball', minMinutes: 30,
+    });
+  }
+
   for (const raw of chosen.sort((a, b) => (a.order || 0) - (b.order || 0))) {
-    // ordem dentro do dia: musculação antes do cardio, porque é ela que exige
-    // força e técnica. A exceção é o dia em que o cardio É o treino principal
-    // (domingo de intervalado) — aí os acessórios vêm depois, com `cardioFirst`.
-    const beforeCount = blocks.length;
-    const tpl = annotate(raw);
-    if (tpl.kind === 'football') {
-      blocks.push({ type: 'football', templateId: tpl.id, title: tpl.name, subtitle: tpl.subtitle, icon: '⚽', accent: 'ball', minMinutes: 30 });
-      continue;
+    if (raw.kind === 'football') continue;
+    let tpl = annotate(raw);
+    const isLower = tpl.items.some((it) => LOWER.includes(it.exercise?.muscleGroup));
+
+    // futebol fora da quinta num dia de pernas: o jogo já é o estímulo de perna
+    if (footballToday && key !== 'thu' && isLower) {
+      tpl = { ...tpl, items: tpl.items.filter((it) => !LOWER.includes(it.exercise?.muscleGroup)) };
+      notes.push('Futebol hoje: os exercícios de perna saem — o jogo já cobre as pernas. Não serão acumulados para amanhã.');
     }
+    // dia seguinte ao futebol com pernas: versão mais leve (1 série a menos)
+    if (footballYesterday && isLower && key !== 'fri') {
+      tpl = {
+        ...tpl,
+        items: tpl.items.map((it) => (LOWER.includes(it.exercise?.muscleGroup) && it.sets > 2 ? { ...it, sets: it.sets - 1, footballAdjusted: true } : it)),
+      };
+      notes.push('Ontem teve futebol: as pernas hoje ficam com uma série a menos por exercício.');
+    }
+
     if (tpl.items?.length) {
       blocks.push({
         type: 'strength',
@@ -149,87 +158,63 @@ export async function planForDate(date) {
         subtitle: tpl.subtitle,
         icon: tpl.icon || '🏋️',
         accent: tpl.accent || 'volt',
-        provisional: Boolean(tpl.provisional),
+        optional: Boolean(tpl.optional),
       });
     }
-    const cardioPlanId = (location === 'home' && tpl.homeCardioPlanId) || tpl.cardioPlanId;
-    if (cardioPlanId) {
-      const cardioPlan = cardioPlans.find((p) => p.id === cardioPlanId);
-      if (cardioPlan) {
-        blocks.push({
-          type: tpl.kind === 'recovery' ? 'recovery' : 'cardio',
-          templateId: tpl.id,
-          planId: cardioPlan.id,
-          plan: cardioPlan,
-          title: cardioPlan.name,
-          subtitle: cardioPlan.context,
-          icon: tpl.kind === 'recovery' ? '🧘' : '❤️',
-          accent: tpl.kind === 'recovery' ? 'recover' : 'cardio',
-        });
-        if (tpl.cardioFirst) {
-          // o cardio é o treino principal do dia: sobe para a frente dos acessórios
-          const cardioBlock = blocks.pop();
-          blocks.splice(beforeCount, 0, cardioBlock);
-        }
-      }
+
+    let cardioPlanId = (location === 'home' && tpl.homeCardioPlanId) || tpl.cardioPlanId;
+    if (cardioPlanId === 'th-run') cardioPlanId = pw ? `th-run-w${pw.week}-s${mondaySlot(pw.week)}` : null;
+    if (key === 'sun' && pw?.week === 12 && tpl.programId === PROGRAM_ID) cardioPlanId = 'th-run-prova';
+    // futebol no mesmo dia já é o cardio intenso: a corrida sai
+    if (footballToday && String(cardioPlanId).startsWith('th-run')) {
+      notes.push('Corrida de hoje fica de fora: o futebol já é o cardio intenso do dia.');
+      cardioPlanId = null;
     }
+    const cardioPlan = resolveCardioPlan(cardioPlanId, settings);
+    if (cardioPlan) {
+      blocks.push({
+        type: 'cardio',
+        templateId: tpl.id,
+        planId: cardioPlan.id,
+        plan: cardioPlan,
+        title: cardioPlan.name,
+        subtitle: cardioPlan.context,
+        icon: cardioPlan.zone === 'Z2' ? '🚶' : '🏃',
+        accent: 'cardio',
+        optional: Boolean(tpl.optional) || cardioPlan.zone === 'Z2',
+      });
+    }
+  }
+
+  if (key === 'sun' && pw?.week === 12) {
+    notes.push('Semana 12: domingo é o dia da prova de 3 km da planilha. Os braços são opcionais.');
+  }
+  if (key === 'tue' && blocks.some((b) => b.type === 'strength')) {
+    notes.push('Terça moderada: quinta tem futebol. Pare com 2–3 repetições sobrando nas pernas.');
   }
 
   /* ---------- nenhum bloco: dia de promessa ---------- */
   if (!blocks.length) {
-    const fallbackPlan = cardioPlans.find((p) => p.id === 'cardio-promessa-30') || cardioPlans[0];
+    const fallbackPlan = (settings?.cardioPlans || []).find((p) => p.id === 'cardio-promessa-30') || resolveCardioPlan('th-z2-30', settings);
     blocks.push({
       type: 'cardio',
       planId: fallbackPlan?.id,
       plan: fallbackPlan,
       title: fallbackPlan?.name || 'Atividade da promessa',
-      subtitle: 'Nenhum treino programado — mantenha os 30 minutos do dia',
+      subtitle: 'Nada programado — 30 minutos leves (caminhada, bicicleta ou mobilidade) mantêm a promessa',
       icon: '🚶',
       accent: 'cardio',
       isPromiseFallback: true,
     });
-    if (key === 'sun' && footballConfirmed === null) {
-      blocks[0].subtitle = 'Enquanto você não responde sobre o futebol, esta é a opção do dia';
-    }
-    if (key === 'thu' && footballConfirmed === false) {
-      blocks[0].subtitle = 'Plano B do dia de futebol';
-    }
   }
-
-  /* ---------- checagem do joelho ---------- */
-  const needsKneeCheck = await requiresKneeCheck(blocks);
 
   /* ---------- avisos de planejamento ---------- */
-  // fortalecimento do joelho em dia de pernas: segue, mas a progressão
-  // depende do estado do joelho (nenhum número é autorização automática)
-  if (needsKneeCheck && !blocks.some((b) => b.type === 'football') && await blockHasHeavyLegs(blocks)) {
-    const knee = await kneeStatus(date);
-    if (knee.stopProgression) {
-      notes.push('Joelho: os registros pedem interromper a progressão e procurar orientação profissional. Se treinar pernas hoje, só cargas que não aumentem a dor.');
-    } else if (knee.level === 'caution') {
-      notes.push('Joelho em cautela: o fortalecimento continua, sem progressão — amplitude confortável e cargas de manutenção.');
-    }
+  if (key === 'wed' && await blockHasHeavyLegs(blocks)) {
+    notes.push('Atenção: há treino pesado de pernas na quarta, véspera do futebol. Mova para terça ou sábado.');
   }
-  if (key === 'wed') {
-    const hasHeavyLegs = await blockHasHeavyLegs(blocks);
-    if (hasHeavyLegs) {
-      notes.push('Atenção: há treino pesado de pernas na quarta, véspera do futebol de quinta. Considere mover para outro dia.');
-    }
-  }
-
-  // Cardio forte na véspera de jogo é como se chega cansado no primeiro tempo —
-  // e é onde as lesões sem contato acontecem.
   const hardCardio = blocks.find((b) => b.plan && isHardPlan(b.plan));
-  if (hardCardio) {
-    const tomorrowIsFootball = key === 'wed'
-      || (key === 'sat' && (sundayPlan?.football ?? null) === true);
-    if (tomorrowIsFootball) {
-      notes.push(`"${hardCardio.plan.name}" é uma sessão forte e amanhã tem jogo. Chegar cansado no jogo rende menos e cansa mais o joelho — vale trocar por Zona 2 ou recuperação ativa hoje, e deixar o intervalado para um dia sem futebol na sequência.`);
-    }
-    const playedToday = blocks.some((b) => b.type === 'football');
-    if (playedToday) {
-      notes.push('Hoje já tem futebol, que é a sessão intensa do dia. Somar um cardio forte em cima não acrescenta condicionamento — acrescenta fadiga.');
-    }
+  if (hardCardio && key === 'wed') {
+    notes.push(`"${hardCardio.plan.name}" é uma sessão forte na véspera do futebol — troque por cardio leve ou deixe para outro dia.`);
   }
 
   return {
@@ -237,12 +222,15 @@ export async function planForDate(date) {
     dayKey: key,
     dayLabel: DAY_LABEL[key],
     blocks,
-    question,
+    question: null,
     notes,
-    footballConfirmed,
-    needsKneeCheck,
+    footballConfirmed: footballToday,
+    footballToday,
+    needsKneeCheck: false,
     location,
     hasHomeVersion,
+    programWeek: pw,
+    isRest: false,
   };
 }
 
@@ -251,15 +239,6 @@ async function blockHasHeavyLegs(blocks) {
   return blocks.some((b) => b.template?.items?.some((it) => {
     const ex = exMap.get(it.exerciseId);
     return ex && ['Quadríceps', 'Posterior de coxa', 'Glúteos'].includes(ex.muscleGroup) && (it.sets || 0) >= 3;
-  }));
-}
-
-async function requiresKneeCheck(blocks) {
-  if (blocks.some((b) => b.type === 'football')) return true;
-  const exMap = await store.exercises.map();
-  return blocks.some((b) => b.template?.items?.some((it) => {
-    const ex = exMap.get(it.exerciseId);
-    return ex && (ex.kneeRisk === 'moderate' || ex.kneeRisk === 'high');
   }));
 }
 
@@ -274,9 +253,15 @@ export function blockSummary(block) {
   return '';
 }
 
-/** Marca a resposta sobre futebol de uma data. */
+/** Marca futebol numa data (qualquer dia — quinta é o padrão). */
 export async function answerFootball(date, willPlay) {
   return store.dayPlan.set(date, { football: willPlay, answeredAt: Date.now() });
+}
+
+/** Marca (ou desmarca) descanso completo numa data. */
+export async function setRestDay(date, rest) {
+  await store.dayPlan.set(date, { rest, restSetAt: Date.now() });
+  return store.recomputeDay(date);
 }
 
 /**

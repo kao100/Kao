@@ -8,7 +8,6 @@ import { uid } from '../../core/util.js';
 import { page, topbar, safetyNote, sectionTitle } from '../shell.js';
 import { stepper, scale, textInput, numberInput } from '../components/inputs.js';
 import { toastOk } from '../components/toast.js';
-import { openKneeCheckSheet } from './knee.js';
 import { exerciseFigure } from '../components/figure.js';
 import { illustration } from '../../data/illustrations.js';
 import { FOOTBALL_PREP, DRILLS } from '../../data/warmup.js';
@@ -61,15 +60,6 @@ export async function footballView({ query }) {
 
     h('div.card.card--tight',
       h('div.card__title', 'Antes de entrar em campo'),
-      h('div.stack.stack--sm', { style: { marginTop: '10px' } },
-        h('div.report-line',
-          h('span', 'Dor no joelho esquerdo (antes)'),
-          h('span.report-line__v', kneeBefore ? `${kneeBefore.score}/10` : '—'),
-        ),
-        h('button.btn.btn--sm.btn--ghost.btn--block', {
-          onClick: () => openKneeCheckSheet({ context: 'pre-football', date }),
-        }, kneeBefore ? 'Atualizar check do joelho' : 'Registrar como o joelho está'),
-      ),
       h('div.field__label', { style: { marginTop: '12px' } }, 'Aquecimento de campo — 10 min'),
       h('ol.prep__steps', { style: { marginTop: '6px' } },
         ...FOOTBALL_PREP.map((st) => h('li',
@@ -79,7 +69,7 @@ export async function footballView({ query }) {
           ),
         )),
       ),
-      safetyNote('O futebol já é carga alta para o tendão patelar — acelerações, frenagens, saltos e mudanças de direção. Comece as acelerações e frenagens suaves e só aumente quando o corpo estiver quente.'),
+      safetyNote('Acelerações, frenagens e mudanças de direção: comece suave e só aumente quando o corpo estiver quente. O jogo conta como a sessão de cardio intenso da semana.', 'info'),
     ),
 
     h('div.stack.stack--sm',
@@ -94,20 +84,9 @@ export async function footballView({ query }) {
       notes,
     ),
 
-    h('div.card.card--tight',
-      h('div.card__title', 'Depois do jogo'),
-      h('div.report-line',
-        h('span', 'Dor no joelho esquerdo (depois)'),
-        h('span.report-line__v', kneeAfter ? `${kneeAfter.score}/10` : '—'),
-      ),
-      h('button.btn.btn--sm.btn--ghost.btn--block', {
-        onClick: () => openKneeCheckSheet({ context: 'post-football', date }),
-      }, kneeAfter ? 'Atualizar check pós-jogo' : 'Registrar como o joelho ficou'),
-    ),
-
     h('button.btn.btn--ball.btn--lg.btn--block', { onClick: save }, '✓ Salvar futebol'),
 
     h('p.muted', { style: { fontSize: '12.5px' } },
-      'O futebol conta automaticamente para a promessa do dia quando durar 30 minutos ou mais.'),
+      'O futebol conta automaticamente para a promessa do dia quando durar 30 minutos ou mais. Pode registrar em qualquer dia — o app ajusta as pernas do dia seguinte.'),
   );
 }

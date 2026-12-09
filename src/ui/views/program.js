@@ -38,7 +38,8 @@ export async function programView() {
     h('div.card.card--tight',
       h('div.card__title', 'Como o programa está montado'),
       h('p.muted', { style: { fontSize: '13px', marginTop: '6px' } },
-        'Musculação é o estímulo principal de hipertrofia e força. O cardio entra para condicionamento e controle de gordura, sempre DEPOIS da musculação quando estiverem na mesma sessão. O futebol cobre a parte de alta intensidade da semana — por isso não há HIIT extra.'),
+        'Programa de 12 semanas baseado na planilha do Time Híbrido, em três etapas (Base, Consolidação, Alvo). Musculação é o estímulo principal; a corrida de segunda segue a progressão de 3 km da planilha; o futebol de quinta é o cardio intenso da semana. Nunca pernas na quarta.'),
+      h('button.btn.btn--sm.btn--ghost.mt', { onClick: () => navigate('/hibrido') }, 'Ver o programa de 12 semanas ›'),
     ),
 
     guidance
@@ -58,7 +59,7 @@ export async function programView() {
 
     h('div.stack.stack--sm',
       sectionTitle('Treinos na academia (editáveis)'),
-      ...templateRows(templates.filter((t) => t.mode !== 'home')),
+      ...templateRows(templates.filter((t) => t.mode !== 'home' && !t.archived)),
     ),
 
     h('div.stack.stack--sm',
@@ -70,18 +71,18 @@ export async function programView() {
 
     menuRow({ icon: '❤️', title: 'Planos de cardio', sub: 'Fases da esteira, velocidade e inclinação', to: '/cardio-planos' }),
 
-    safetyNote('Lower A e Lower B são estruturas provisórias enquanto houver acompanhamento do joelho. Depois da consulta, cadastre as orientações em "Orientações médicas" e ajuste os exercícios aqui.'),
+    safetyNote('As fichas de cada etapa entram sozinhas na semana certa. Editar um treino aqui vale para aquela etapa; os treinos antigos (Upper/Lower) ficaram arquivados, com todo o histórico.', 'info'),
   );
 }
 
 function templateRows(list) {
   return list
-    .sort((a, b) => DAY_KEYS.indexOf(a.dayKey) - DAY_KEYS.indexOf(b.dayKey) || (a.order || 0) - (b.order || 0))
+    .sort((a, b) => (a.phase || 0) - (b.phase || 0) || DAY_KEYS.indexOf(a.dayKey) - DAY_KEYS.indexOf(b.dayKey) || (a.order || 0) - (b.order || 0))
     .map((tpl) => h('div.list-item.clickable', { onClick: () => navigate(`/programa/${tpl.id}`) },
       h('div.list-item__thumb', { style: { fontSize: '20px' } }, tpl.icon || '🏋️'),
       h('div.grow',
         h('div.list-item__title', tpl.name),
-        h('div.list-item__sub', `${DAY_LABEL[tpl.dayKey]} · ${tpl.items?.length || 0} exercícios${tpl.cardioPlanId ? ' + cardio' : ''}${tpl.items?.length ? ` · ~${estimateTemplateMinutes(tpl)} min` : ''}`),
+        h('div.list-item__sub', `${tpl.phase ? `Etapa ${tpl.phase} · ` : ''}${DAY_LABEL[tpl.dayKey]} · ${tpl.items?.length || 0} exercícios${tpl.cardioPlanId ? ' + cardio' : ''}${tpl.items?.length ? ` · ~${estimateTemplateMinutes(tpl)} min` : ''}`),
       ),
       tpl.provisional ? h('span.pill.pill--warn', 'provisório') : null,
       h('span.muted', '›'),

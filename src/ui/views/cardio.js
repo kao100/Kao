@@ -18,30 +18,27 @@ import { openSheet } from '../components/sheet.js';
 import { scale, stepper, textInput } from '../components/inputs.js';
 import { toastOk, toast } from '../components/toast.js';
 import { CARDIO_MACHINES } from '../../data/program.js';
-import { kneeStatus } from '../../logic/knee.js';
-import { openKneeCheckSheet } from './knee.js';
+import { resolveCardioPlan, programWeekFor } from '../../logic/planner.js';
+import { ZONES, weekRunOptions, DEFAULT_RUN_SPEEDS } from '../../data/hybrid.js';
 
 export async function cardioView({ params, query }) {
   const date = query.date || today();
   const settings = (await store.settings.get()) || {};
   const plans = settings.cardioPlans || [];
-  const plan = plans.find((p) => p.id === params.planId) || plans[0];
+  // planos do programa (corrida da planilha, Zona 2) são gerados com as SUAS velocidades
+  const plan = resolveCardioPlan(params.planId, settings) || plans[0];
 
   if (!plan) {
     return page(topbar({ title: 'Cardio', showBack: true }), emptyState('❤️', 'Nenhum plano de cardio configurado.'));
   }
 
-  const [knee, painLogs, recentCardio] = await Promise.all([
-    kneeStatus(date),
-    store.painLogs.all(),
-    store.cardio.all(),
-  ]);
+  const [recentCardio, pw] = await Promise.all([store.cardio.all(), programWeekFor(date)]);
 
   const state = {
-    knee,
-    history: cardioKneeHistory(recentCardio, painLogs),
-    kneeAsked: painLogs.some((l) => l.date === date),
-    askKnee: settings.askKneeBeforeLegsAndFootball !== false,
+    history: cardioHistory(recentCardio),
+    pw,
+    fcMax: settings.fcMax || null,
+    speeds: { ...DEFAULT_RUN_SPEEDS, ...(settings.runSpeeds || {}) },
     inclineCap: settings.treadmillInclineMax ?? null,
     plan,
     date,
@@ -54,10 +51,7 @@ export async function cardioView({ params, query }) {
       speed: ph.speedMax ?? ph.speedMin ?? null,
       incline: ph.incline ?? null,
     })),
-    // com o joelho em cautela, o app abre na bicicleta (sem impacto)
-    machine: knee.level === 'caution' && ['esteira', 'escada'].includes(settings.cardioMachine || 'esteira')
-      ? 'bicicleta'
-      : (settings.cardioMachine || 'esteira'),
+    machine: settings.cardioMachine || 'esteira',
   };
 
   const root = h('div.stack.stack--lg');
@@ -110,13 +104,6 @@ function buildCardio(state, render) {
 
   const start = async () => {
     unlockAudio();
-    // COMO ESTÁ SEU JOELHO HOJE? — antes do cardio, se ainda não respondeu hoje
-    if (state.askKnee && !state.kneeAsked && state.elapsed === 0) {
-      state.kneeAsked = true;
-      const answered = await openKneeCheckSheet({ context: 'pre-cardio', date: state.date });
-      if (answered === 'cancel') { state.kneeAsked = false; return; }
-      state.knee = await kneeStatus(state.date);
-    }
     keepAwake(true);
     state.running = true;
     state.lastTick = Date.now();
@@ -138,6 +125,7 @@ function buildCardio(state, render) {
       h('div.cardio-hero__phase', phase?.label || 'Pronto'),
       h('div#cardio-time.cardio-hero__time', mmss(state.elapsed)),
       h('div.muted', { style: { fontSize: '12px' } }, `Meta: ${plan.totalMin} min · RPE ${plan.rpe}`),
+      phase?.zone ? h('div.pill.pill--cardio', { style: { marginTop: '6px' } }, zoneLong(phase.zone, state.fcMax)) : null,
       h('div.cardio-hero__targets',
         h('div',
           h('div.cardio-hero__target-v', phase?.speedMin ? speedLabel(phase) : '—'),
@@ -163,9 +151,9 @@ function buildCardio(state, render) {
       sectionTitle('Programação da sessão'),
       h('div.phases',
         ...plan.phases.map((ph, i) => h(`div.phase${i === state.phaseIndex ? '.phase--active' : ''}${state.elapsed / 60 > ph.toMin ? '.phase--done' : ''}`,
-          h('div.phase__win', `${pad(ph.fromMin)}:00–${pad(ph.toMin)}:00`),
+          h('div.phase__win', `${mmss(ph.fromMin * 60)}–${mmss(ph.toMin * 60)}`),
           h('div.grow',
-            h('div.phase__spec', ph.speedMin ? `${speedLabel(ph)} km/h · ${num(cappedIncline(ph.incline, state.inclineCap), 1)}%` : ph.label),
+            h('div.phase__spec', [ph.zone ? zoneShort(ph.zone, state.fcMax) : null, ph.speedMin ? `${speedLabel(ph)} km/h · ${num(cappedIncline(ph.incline, state.inclineCap), 1)}%` : (ph.zone ? null : ph.label)].filter(Boolean).join(' · ')),
             h('div.phase__desc', ph.note || ph.label),
           ),
         )),
@@ -194,9 +182,7 @@ function buildCardio(state, render) {
       ),
     ),
 
-    state.knee.level !== 'ok'
-      ? safetyNote(`🦵 ${state.knee.level === 'caution' ? 'Joelho em cautela' : 'Atenção ao joelho'}: prefira bicicleta ou elíptico (sem impacto), mantenha o RPE no limite de baixo e pare se a dor aumentar.`, state.knee.level === 'caution' ? 'danger' : '')
-      : null,
+    programCard(state),
 
     machineCard(state),
 
@@ -233,7 +219,6 @@ function phaseIndexFor(plan, elapsedSec) {
   return idx === -1 ? plan.phases.length - 1 : idx;
 }
 
-function pad(v) { return String(Math.floor(v)).padStart(2, '0'); }
 
 /* ------------------------------------------------------------------ */
 /* Encerramento e registro                                              */
@@ -259,14 +244,14 @@ function finishCardio(state) {
         }),
       );
       const notes = h('textarea.textarea', { rows: 2, placeholder: 'Observações (opcional)' });
-      const kneeAfter = scale({ from: 0, to: 10, value: null, labels: ['0 — sem dor', '10'] });
+      const distance = stepper({ value: plan.distanceKm || 0, step: 0.1, min: 0, max: 60, unit: 'km', decimals: 2 });
 
       return h('div.stack',
         h('div.field', h('label.field__label', 'Duração'), durationInput),
         h('div.field', h('label.field__label', 'RPE (esforço percebido)'), rpeCtl),
         h('div.field', h('label.field__label', 'Talk test'), talkCtl),
         h('div.field', h('label.field__label', 'Frequência cardíaca média'), hrInput),
-        h('div.field', h('label.field__label', 'Joelho depois do cardio (opcional)'), kneeAfter),
+        h('div.field', h('label.field__label', 'Distância (opcional — o ritmo é calculado)'), distance),
         notes,
         h('button.btn.btn--primary.btn--block', {
           onClick: async () => {
@@ -293,23 +278,20 @@ function finishCardio(state) {
               avgHr: hrInput.value ? Number(hrInput.value) : null,
               machine: state.machine || null,
               inclineCap: state.inclineCap,
-              kneeAfter: kneeAfter.getValue(),
+              distanceKm: distance.getValue() || null,
+              paceMinKm: distance.getValue() ? Math.round((durationMin / distance.getValue()) * 100) / 100 : null,
+              zone: state.plan.zone || null,
+              program: Boolean(state.plan.program),
               notes: notes.value,
             });
-            if (kneeAfter.getValue() != null) {
-              await store.painLogs.save({
-                id: uid('pain'), date: state.date, context: 'post-cardio', score: kneeAfter.getValue(),
-                painDuringMovement: false, swelling: false, instability: false,
-                notes: `Depois de ${state.plan.name}${state.machine ? ` (${state.machine})` : ''}`, ts: Date.now(),
-              });
-            }
+            await learnSpeeds(state);
             const day = await store.recomputeDay(state.date);
             close();
             toastOk(day.promiseMet
               ? `Cardio salvo · ${formatMinutes(day.minutes)} hoje · 🔥 promessa cumprida`
               : `Cardio salvo · faltam ${30 - day.minutes} min para a promessa`);
-            if (rpe >= 7) {
-              toast('RPE alto para uma sessão Zona 2. Na próxima, reduza velocidade ou inclinação.', { type: 'warn', ms: 5000 });
+            if (rpe >= 7 && state.plan.zone !== 'Z3') {
+              toast('RPE alto para uma sessão leve. Na próxima, reduza velocidade ou inclinação.', { type: 'warn', ms: 5000 });
             }
             navigate('/');
           },
@@ -373,7 +355,6 @@ function machineCard(state) {
     box.textContent = '';
     box.appendChild(h('div.list-item__sub', `Impacto: ${m.impact}`));
     box.appendChild(h('p.muted', { style: { fontSize: '14px' } }, specific || m.howTo));
-    if (m.knee) box.appendChild(h('div.safety', `🦵 ${m.knee}`));
     if (m.tip) box.appendChild(h('p.muted', { style: { fontSize: '13px' } }, m.tip));
   };
 
@@ -418,7 +399,7 @@ function inclineCard(state, render) {
   return h('div.card',
     h('div.card__title', 'Sua inclinação confortável'),
     h('p.muted', { style: { fontSize: '13px', margin: '4px 0 10px' } },
-      'Nenhuma fase passa deste valor. Inclinação não é automaticamente melhor para o joelho — suba de 0,5 em 0,5 % por semana só se o joelho responder bem, sem pular para a máxima.'),
+      'Nenhuma fase passa deste valor (sua esteira vai até 15%). Suba aos poucos, de 0,5 em 0,5 %, conforme o condicionamento — a zona de esforço manda mais que o número.'),
     ctl,
     state.inclineCap == null
       ? h('div.list-item__sub', { style: { marginTop: '6px' } }, 'Ainda sem teto definido: as fases usam a inclinação do plano (até 7 %).')
@@ -428,17 +409,84 @@ function inclineCard(state, render) {
   );
 }
 
-function cardioKneeHistory(cardioRows, painLogs) {
-  return cardioRows
+
+/* ------------------------------------------------------------------ */
+/* Zonas, programa e aprendizado de velocidade                         */
+/* ------------------------------------------------------------------ */
+
+function bpm(zone, fcMax) {
+  const z = ZONES[zone];
+  if (!z || !fcMax) return null;
+  return `${Math.round((fcMax * z.pct[0]) / 100)}–${Math.round((fcMax * z.pct[1]) / 100)} bpm`;
+}
+
+function zoneShort(zone, fcMax) {
+  return [zone, bpm(zone, fcMax)].filter(Boolean).join(' ');
+}
+
+function zoneLong(zone, fcMax) {
+  const z = ZONES[zone];
+  return [z?.label || zone, z ? `${z.pct[0]}–${z.pct[1]}% FCmáx` : null, bpm(zone, fcMax)].filter(Boolean).join(' · ');
+}
+
+/**
+ * Depois de uma sessão, a velocidade real que você usou em cada zona vira a
+ * referência da próxima — o app não usa velocidade fixa "para qualquer um".
+ */
+async function learnSpeeds(state) {
+  if (!state.plan.program || (state.machine && state.machine !== 'esteira')) return;
+  const byZone = {};
+  state.plan.phases.forEach((ph, i) => {
+    const v = state.actuals[i]?.speed;
+    if (!ph.zone || !v || v === ph.speedMin) return;
+    (byZone[ph.zone] ||= []).push(v);
+  });
+  const next = { ...state.speeds };
+  let changed = false;
+  for (const [z, list] of Object.entries(byZone)) {
+    const avg = Math.round((list.reduce((a, b) => a + b, 0) / list.length) * 10) / 10;
+    if (avg > 0 && avg !== next[z]) { next[z] = avg; changed = true; }
+  }
+  if (changed) await store.settings.save({ runSpeeds: next });
+}
+
+function programCard(state) {
+  const { plan } = state;
+  if (!plan.program) return null;
+  const others = plan.week ? weekRunOptions(plan.week).filter((id) => id !== plan.id) : [];
+  const speedRow = (zone) => h('div',
+    h('div.field__label', `${zone} — sua velocidade (km/h)`),
+    stepper({
+      value: state.speeds[zone] ?? DEFAULT_RUN_SPEEDS[zone], step: 0.1, min: 3, max: 20, unit: 'km/h', decimals: 1,
+      onChange: async (v) => { state.speeds[zone] = v; await store.settings.save({ runSpeeds: { ...state.speeds } }); },
+    }));
+  return h('div.card',
+    h('div.card__title', 'Corrida do programa (Time Híbrido)'),
+    h('p.muted', { style: { fontSize: '13px', margin: '4px 0 10px' } },
+      'Quem manda é a ZONA (respiração e, se tiver frequencímetro, os batimentos). As velocidades abaixo são as suas — ajuste aqui e o app passa a usar nas próximas sessões. Ao salvar, a velocidade real que você registrar em cada zona vira a nova referência.'),
+    plan.warmupVideo ? h('a.btn.btn--sm.btn--ghost.btn--block', { href: plan.warmupVideo, target: '_blank', rel: 'noopener' }, '▶ Aquecimento dinâmico (vídeo da planilha)') : null,
+    plan.video ? h('a.btn.btn--sm.btn--ghost.btn--block', { href: plan.video, target: '_blank', rel: 'noopener', style: { marginTop: '6px' } }, '▶ Como fazer este intervalado (vídeo)') : null,
+    h('div.setgrid', { style: { marginTop: '10px' } }, speedRow('Z1'), speedRow('Z3')),
+    h('div.field', { style: { marginTop: '8px' } },
+      h('label.field__label', 'Sua FC máxima (opcional, para mostrar os batimentos de cada zona)'),
+      stepper({
+        value: state.fcMax || 190, step: 1, min: 140, max: 220, unit: 'bpm', decimals: 0,
+        onChange: async (v) => { state.fcMax = v; await store.settings.save({ fcMax: v }); },
+      })),
+    plan.adapted ? h('p.muted', { style: { fontSize: '12.5px' } }, plan.adapted) : null,
+    others.length
+      ? h('div', { style: { marginTop: '10px' } },
+        h('div.field__label', 'Outras sessões desta semana na planilha'),
+        ...others.map((id) => h('button.btn.btn--sm.btn--ghost.btn--block', { style: { marginTop: '6px' }, onClick: () => navigate(`/cardio/${id}?date=${state.date}`) }, id === 'th-run-prova' ? 'Prova — 3 km' : `Sessão ${Number(id.slice(-1)) + 1}`)))
+      : null,
+  );
+}
+
+function cardioHistory(rows) {
+  return rows
     .filter((c) => !c.manual)
     .sort((a, b) => (a.date < b.date ? 1 : -1))
-    .slice(0, 6)
-    .map((c) => {
-      const pre = painLogs.find((l) => l.date === c.date && l.context === 'pre-cardio');
-      const post = c.kneeAfter ?? painLogs.find((l) => l.date === c.date && l.context === 'post-cardio')?.score ?? null;
-      const maxIncline = Math.max(0, ...(c.phases || []).map((p) => Number(p.actualIncline ?? p.targetIncline) || 0));
-      return { date: c.date, name: c.name, machine: c.machine, rpe: c.rpe, pre: pre?.score ?? null, post, maxIncline, minutes: c.durationMin };
-    });
+    .slice(0, 6);
 }
 
 function historyCard(state) {
@@ -446,15 +494,21 @@ function historyCard(state) {
   if (!rows.length) return null;
   const machineName = (id) => CARDIO_MACHINES.find((m) => m.id === id)?.name || '';
   return h('div.card',
-    h('div.card__title', 'Histórico de sintomas no cardio'),
+    h('div.card__title', 'Últimas sessões'),
     h('div.stack.stack--sm', { style: { marginTop: '10px' } },
       ...rows.map((r) => h('div',
         h('div.report-line',
           h('span', `${r.date.slice(8, 10)}/${r.date.slice(5, 7)} · ${r.name}`),
-          h('span.report-line__v', `joelho ${r.pre ?? '–'} → ${r.post ?? '–'}`),
+          h('span.report-line__v', [r.durationMin ? `${r.durationMin} min` : null, r.distanceKm ? `${num(r.distanceKm, 2)} km` : null].filter(Boolean).join(' · ')),
         ),
-        h('div.list-item__sub', [machineName(r.machine), r.minutes ? `${r.minutes} min` : null, r.rpe ? `RPE ${r.rpe}` : null, r.maxIncline && (!r.machine || r.machine === 'esteira') ? `até ${num(r.maxIncline, 1)}%` : null].filter(Boolean).join(' · ')),
+        h('div.list-item__sub', [machineName(r.machine), r.rpe ? `RPE ${r.rpe}` : null, r.paceMinKm ? `ritmo ${paceText(r.paceMinKm)}/km` : null].filter(Boolean).join(' · ')),
       )),
     ),
   );
+}
+
+export function paceText(minPerKm) {
+  const m = Math.floor(minPerKm);
+  const sec = Math.round((minPerKm - m) * 60);
+  return `${m}:${String(sec).padStart(2, '0')}`;
 }

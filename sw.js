@@ -9,7 +9,7 @@
  * Os dados do usuário NÃO passam por aqui: ficam no IndexedDB.
  */
 
-const VERSION = 'kao-v18';
+const VERSION = 'kao-v19';
 const SHELL_CACHE = `${VERSION}-shell`;
 
 const SHELL = [
@@ -90,6 +90,9 @@ const SHELL = [
   './src/ui/views/prep.js',
   './src/ui/views/knee-strength.js',
   './src/ui/views/project.js',
+  './src/data/hybrid.js',
+  './src/logic/hybrid-progress.js',
+  './src/ui/views/hybrid.js',
 ];
 
 self.addEventListener('install', (event) => {

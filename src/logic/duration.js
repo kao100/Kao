@@ -18,12 +18,25 @@ const SETUP_SEC_PER_EXERCISE = 60;
 
 export function estimateItemSeconds(item) {
   const sets = item.sets || 0;
-  const work = item.timeBased
+  let work = item.timeBased
     ? (item.durationSec || 30)
     : ((item.repMax || item.repMin || 10) * SEC_PER_REP);
-  const rest = item.restSec ?? 90;
+  let rest = item.restSec ?? 90;
+  let setup = SETUP_SEC_PER_EXERCISE;
+
+  // técnicas da planilha
+  if (item.technique === 'pyramid' && item.repsBySet?.length) {
+    const reps = item.repsBySet.slice(0, sets);
+    work = (reps.reduce((a, b) => a + b, 0) / Math.max(1, reps.length)) * SEC_PER_REP;
+  }
+  if (item.technique === 'dropset') work += 2 * (8 * SEC_PER_REP) + 10; // duas quedas de carga
+  if (item.technique === 'heavy-light') work = (6 + (item.lightReps || 12)) * SEC_PER_REP + 10;
+  // bi-set: o segundo exercício entra sem descanso; o descanso vem depois do par
+  if (item.technique === 'biset' && !item.bisetWith) { rest = 0; setup = 20; }
+  if (item.technique === 'biset' && item.bisetWith) work += 15; // trocar de aparelho dentro do par
+
   // o último descanso do exercício vira a transição para o próximo
-  return sets * work + Math.max(0, sets - 1) * rest + SETUP_SEC_PER_EXERCISE;
+  return sets * work + Math.max(0, sets - 1) * rest + setup;
 }
 
 export function estimateTemplateMinutes(template) {
