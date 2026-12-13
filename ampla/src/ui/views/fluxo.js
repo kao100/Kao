@@ -153,12 +153,44 @@ async function telaProjecao({ query }) {
         kpi({
           label: 'Menor saldo', valor: money(r.menorSaldo), icone: r.menorSaldo < 0 ? '🔴' : '📉',
           cor: r.menorSaldo < 0 ? 'ruim' : undefined,
-          nota: r.menorSaldoEm ? `em ${formatDate(r.menorSaldoEm)}` : null,
+          /* com empréstimo cadastrado, a etiqueta vem colada no número */
+          nota: [
+            r.menorSaldoEm ? `em ${formatDate(r.menorSaldoEm)}` : null,
+            r.extraordinario ? `com o recurso; sem ele, ${money(r.menorSaldoOperacional)}` : null,
+          ].filter(Boolean).join(' · ') || null,
         })),
       r.diasNegativos.length > 0 && aviso(
         `${r.diasNegativos.length} dia(s) com saldo negativo neste período, a partir de `
         + `${formatDate(r.diasNegativos[0])}. É aqui que dá para antecipar uma cobrança ou negociar `
-        + 'um pagamento — abra o dia e veja de quem é cada valor.', 'ruim')),
+        + 'um pagamento — abra o dia e veja de quem é cada valor.', 'ruim'),
+
+      /**
+       * ESTE NÚMERO CONTA O EMPRÉSTIMO OU NÃO? A tela tem de responder sozinha.
+       *
+       * "Eu preciso saber se os 22 dias que estão negativados, 500 mil, são
+       *  considerando o empréstimo ou não."
+       *
+       * Contam. O saldo projetado parte do saldo BANCÁRIO que ela informou, e se
+       * o dinheiro do empréstimo está na conta ele está dentro — ou seja, sem
+       * ele o buraco é MAIOR, não menor. Ela ter de perguntar isso é falha da
+       * tela: o número mais assustador do app estava sem etiqueta.
+       *
+       * Com recurso cadastrado, a tela dá os dois números lado a lado. Sem
+       * recurso cadastrado, ela não tem como separar — e diz isso, com o botão
+       * de cadastrar junto, em vez de deixar a dúvida de pé.
+       */
+      r.diasNegativos.length > 0 && (r.extraordinario
+        ? aviso(`Estes ${r.diasNegativos.length} dia(s) CONTAM os ${money(r.extraordinario)} de `
+          + `${r.recursos[0]?.descricao || 'recurso extraordinário'} que estão no saldo. `
+          + `Sem esse dinheiro seriam ${r.diasNegativosOperacional.length} dia(s) negativos e o pior `
+          + `dia fecharia em ${money(r.menorSaldoOperacional)}`
+          + `${r.menorSaldoOperacionalEm ? ` (${formatDate(r.menorSaldoOperacionalEm)})` : ''} — `
+          + 'essa é a conta da operação sozinha.', 'atencao')
+        : aviso('Estes dias partem do saldo BANCÁRIO que você informou. Se o dinheiro de um '
+          + 'empréstimo está nessa conta, ele JÁ ESTÁ contado aqui — sem ele o buraco seria maior, '
+          + 'não menor. As parcelas do empréstimo também entram, como qualquer conta a pagar. Para '
+          + 'ver os mesmos dias sem o empréstimo, cadastre-o como recurso extraordinário.', 'info',
+        botao('Cadastrar o empréstimo', { pequeno: true, onClick: () => editarRecursos(r) })))),
 
     /**
      * TÍTULO SEM DATA NÃO ENTRA EM DIA NENHUM — então ele tem de aparecer aqui.

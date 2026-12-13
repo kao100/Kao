@@ -6584,5 +6584,84 @@ console.log('\n▶ Nota cancelada: reenviar o relatório sem ela TEM que mudar o
   await link.recalcular();
 }
 
+/**
+ * "Eu preciso saber se os 22 dias que estão negativados, 500 mil, são
+ *  considerando o empréstimo ou não."
+ *
+ * Contam. O saldo projetado parte do saldo BANCÁRIO informado — se o dinheiro do
+ * empréstimo está na conta, ele está dentro, e sem ele o buraco é MAIOR. Ela ter
+ * de perguntar isso é falha da tela: o número mais assustador do app estava sem
+ * etiqueta. Agora a projeção devolve os dois, e a tela diz qual é qual.
+ */
+console.log('\n▶ Os dias negativos contam o empréstimo — e o app diz quantos seriam sem ele');
+{
+  const fluxoMod = await import('../src/logic/fluxo.js');
+  for (const t of await store.receber.listar()) await store.receber.remover(t.id);
+  for (const t of await store.pagar.listar()) await store.pagar.remover(t.id);
+  await store.salvarConfig({ caixa: { extraordinarios: [], saldoAtual: null } });
+
+  /* saldo de 100 mil em conta, e 150 mil a pagar daqui a dois dias */
+  await fluxoMod.informarSaldo(100000, '2027-05-01');
+  await store.pagar.salvar({
+    id: 'pg_emp1', fornecedorNome: 'FORNECEDOR X', vencimento: '2027-05-03',
+    valor: 150000, saldo: 150000, status: 'aberto',
+  });
+
+  const semRecurso = await fluxoMod.projetar({ de: '2027-05-01', dias: 5 });
+  igual('sem recurso cadastrado, o saldo de partida é o do banco', semRecurso.saldoInicial, 100000);
+  igual('e os dias negativos saem do saldo bancário', semRecurso.diasNegativos.length, 3);
+  igual('o pior dia fecha em -50 mil', semRecurso.menorSaldo, -50000);
+  igual('sem recurso, as duas contas dão no mesmo',
+    semRecurso.diasNegativosOperacional.length, semRecurso.diasNegativos.length);
+  igual('e o pior dia também', semRecurso.menorSaldoOperacional, semRecurso.menorSaldo);
+
+  /**
+   * AGORA O EMPRÉSTIMO: ela captou 120 mil, e hoje restam 100 mil na conta — o
+   * resto a operação já consumiu. O saldo REAL não muda com isso; o que muda é a
+   * conta da operação sozinha, que é a que ela foi procurar.
+   */
+  await fluxoMod.salvarRecursos([
+    { descricao: 'Empréstimo', valor: 120000, data: '2027-04-20' },
+  ]);
+  const comRecurso = await fluxoMod.projetar({ de: '2027-05-01', dias: 5 });
+
+  igual('o saldo bancário continua sendo o saldo', comRecurso.saldoInicial, 100000);
+  igual('os dias negativos CONTANDO o empréstimo continuam 3', comRecurso.diasNegativos.length, 3);
+  igual('e o pior dia contando o empréstimo continua -50 mil', comRecurso.menorSaldo, -50000);
+
+  igual('sem o empréstimo, a operação está negativa TODOS os dias',
+    comRecurso.diasNegativosOperacional.length, 5);
+  igual('e o pior dia da operação é 120 mil pior', comRecurso.menorSaldoOperacional, -170000);
+  ok('ou seja: tirar o empréstimo PIORA a conta, não melhora',
+    comRecurso.menorSaldoOperacional < comRecurso.menorSaldo,
+    `${comRecurso.menorSaldoOperacional} vs ${comRecurso.menorSaldo}`);
+  igual('o app sabe dizer em que dia a operação chega ao pior',
+    comRecurso.menorSaldoOperacionalEm, '2027-05-03');
+  igual('e que o primeiro dia negativo da operação é bem antes',
+    comRecurso.diasNegativosOperacional[0], '2027-05-01');
+  igual('enquanto o do saldo bancário só começa no 3',
+    comRecurso.diasNegativos[0], '2027-05-03');
+
+  /**
+   * E A PARCELA DO EMPRÉSTIMO É SAÍDA COMO QUALQUER OUTRA: ela está no contas a
+   * pagar, então já estava na projeção — o que não entra é a CAPTAÇÃO, que não
+   * passa por título nenhum e só chega aqui pelo saldo que ela digita.
+   */
+  await store.pagar.salvar({
+    id: 'pg_parcela', fornecedorNome: 'BANCO', categoria: 'Amortização de empréstimo',
+    vencimento: '2027-05-04', valor: 10000, saldo: 10000, status: 'aberto',
+  });
+  const comParcela = await fluxoMod.projetar({ de: '2027-05-01', dias: 5 });
+  igual('a parcela do empréstimo entra como saída na projeção',
+    comParcela.totalPagar, 160000);
+  igual('e piora o saldo do fim em exatamente a parcela',
+    comParcela.saldoFinal, comRecurso.saldoFinal - 10000);
+
+  /* limpeza */
+  await store.pagar.remover('pg_emp1');
+  await store.pagar.remover('pg_parcela');
+  await store.salvarConfig({ caixa: { extraordinarios: [], saldoAtual: null } });
+}
+
 console.log(`\n${falhou ? '❌' : '✅'} ${passou} verificações passaram, ${falhou} falharam\n`);
 process.exit(falhou ? 1 : 0);

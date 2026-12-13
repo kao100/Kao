@@ -263,6 +263,23 @@ export async function projetar({ de = today(), ate = null, dias = 30 } = {}) {
   });
 
   const menor = linhas.reduce((pior, l) => (pior == null || l.saldoProjetado < pior.saldoProjetado ? l : pior), null);
+  /**
+   * O MESMO DIA SEM O DINHEIRO QUE NÃO VEIO DA OPERAÇÃO.
+   *
+   * "Eu preciso saber se os 22 dias que estão negativados, 500 mil, são
+   *  considerando o empréstimo ou não."
+   *
+   * A tela contava os dias negativos de um jeito só — pelo saldo projetado, que
+   * parte do saldo BANCÁRIO informado. Se o dinheiro do empréstimo está na
+   * conta, ele está dentro daquele número, e a tela não dizia. Dois números com
+   * o mesmo nome e respostas diferentes é a pior coisa que uma tela de dinheiro
+   * pode ter.
+   *
+   * Agora a projeção devolve os dois, e a tela diz qual é qual.
+   */
+  const menorOperacional = linhas.reduce(
+    (pior, l) => (pior == null || l.saldoOperacional < pior.saldoOperacional ? l : pior), null,
+  );
   const totalReceber = cents(sum(linhas, (l) => l.recebimentos));
   const totalPagar = cents(sum(linhas, (l) => l.pagamentos));
 
@@ -283,6 +300,10 @@ export async function projetar({ de = today(), ate = null, dias = 30 } = {}) {
     menorSaldo: menor ? menor.saldoProjetado : saldoInicial,
     menorSaldoEm: menor ? menor.data : null,
     diasNegativos: linhas.filter((l) => l.negativo).map((l) => l.data),
+    /* os mesmos dias, sem o recurso extraordinário dentro do saldo de partida */
+    diasNegativosOperacional: linhas.filter((l) => l.saldoOperacional < 0).map((l) => l.data),
+    menorSaldoOperacional: menorOperacional ? menorOperacional.saldoOperacional : null,
+    menorSaldoOperacionalEm: menorOperacional ? menorOperacional.data : null,
     /**
      * O VENCIDO, dos dois lados, fora da projeção.
      *
