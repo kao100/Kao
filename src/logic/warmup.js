@@ -15,8 +15,7 @@
  */
 
 import {
-  DRILLS, UPPER_ACTIVATION, UPPER_MOBILITY, LOWER_MOBILITY, LOWER_ACTIVATION,
-  HOME_UPPER_ACTIVATION, GUIDED_ISOMETRIC_IDS,
+  DRILLS, UPPER_ACTIVATION, UPPER_MOBILITY, HOME_UPPER_ACTIVATION, GUIDED_ISOMETRIC_IDS,
 } from '../data/warmup.js';
 
 export const LOWER_GROUPS = ['Quadríceps', 'Posterior de coxa', 'Glúteos', 'Panturrilha'];
@@ -83,19 +82,17 @@ export function templateFocus(items, exMap) {
  * Só aumenta com joelho sensível ou recuperação ruim — nunca diminui para
  * caber o treino.
  */
-export function prepMinutes(region, budget, { kneeLevel = 'ok', readiness = null } = {}) {
+export function prepMinutes(region, budget, { readiness = null, targetReps = null } = {}) {
   const band = budgetBand(budget);
   const reasons = [];
   if (region === 'core') return { minutes: 4, base: 4, reasons };
 
   const base = region === 'lower' ? LOWER_MINUTES[band] : UPPER_MINUTES[band];
   let extra = 0;
-  if (region === 'lower' && kneeLevel === 'caution') {
-    extra += 2;
-    reasons.push('joelho em cautela: aquecimento mais longo e mais gradual');
-  } else if (region === 'lower' && kneeLevel === 'attention') {
+  // semana de repetições baixas (6–8) = cargas mais altas = mais séries preparatórias
+  if (targetReps && targetReps <= 8) {
     extra += 1;
-    reasons.push('joelho em atenção: uma série preparatória a mais');
+    reasons.push(`semana pesada (${targetReps} repetições): uma série preparatória a mais`);
   }
   if (readiness === 'red') {
     extra += 2;
@@ -132,12 +129,14 @@ export function rampSets(item, exercise, last, { kneeDemanding = false, incremen
     };
   }
 
-  const heavy = (item.repMax || 12) <= 8 || (item.restSec || 0) >= 150;
+  // quanto mais pesada a série de trabalho, mais degraus até ela
+  const reps = item.technique === 'pyramid' ? 15 : (item.repMax || 12);
   let scheme;
   if (feeler) scheme = [[0.6, 6]];
-  else if (kneeDemanding) scheme = [[0.4, 10], [0.6, 6], [0.8, 3]];
-  else if (heavy) scheme = [[0.4, 8], [0.6, 5], [0.8, 3]];
-  else scheme = [[0.5, 8], [0.75, 4]];
+  else if (item.technique === 'pyramid') scheme = [[0.5, 10]]; // a 1ª série da pirâmide (15) já é leve
+  else if (reps <= 8) scheme = [[0.4, 8], [0.6, 5], [0.8, 3]];
+  else if (reps <= 12 || kneeDemanding) scheme = [[0.5, 8], [0.75, 4]];
+  else scheme = [[0.5, 10]];
 
   const work = Number(last?.topWeight) || null;
   const sets = scheme.map(([pct, reps]) => ({
@@ -173,14 +172,14 @@ export function rampSets(item, exercise, last, { kneeDemanding = false, incremen
  * @param {number} [o.increment]            incremento de carga (kg)
  */
 export function buildPrep({
-  focus, minutes, items, exMap, lastByExercise = new Map(), knee = { level: 'ok' },
+  focus, minutes, items, exMap, lastByExercise = new Map(),
   guidance = null, location = 'gym', increment = 2.5, reasons = [],
 }) {
   if (!minutes || !items?.length) return null;
   const home = location === 'home';
   const notes = [...reasons];
   const steps = focus.region === 'lower'
-    ? lowerSteps({ minutes, items, exMap, lastByExercise, knee, guidance, home, increment, notes })
+    ? lowerSteps({ minutes, items, exMap, lastByExercise, guidance, home, increment })
     : upperSteps({ focus, minutes, items, exMap, lastByExercise, home, increment });
 
   return {
@@ -200,8 +199,8 @@ function upperSteps({ focus, minutes, items, exMap, lastByExercise, home, increm
   const label = FOCUS_LABEL[focus.emphasis] || 'tronco';
 
   const mobilityDrills = home
-    ? ['arm-circles', 'scap-pushup']
-    : UPPER_MOBILITY.slice(0, minutes >= 8 ? 3 : 2);
+    ? ['th-upper-mobility', 'arm-circles', 'scap-pushup']
+    : ['th-upper-mobility', ...UPPER_MOBILITY.slice(0, minutes >= 8 ? 2 : 1)];
 
   const actIds = home
     ? HOME_UPPER_ACTIVATION
@@ -225,8 +224,8 @@ function upperSteps({ focus, minutes, items, exMap, lastByExercise, home, increm
   return [
     {
       kind: 'mobility',
-      title: 'Mobilidade de ombros, cotovelos e escápulas',
-      short: 'Mobilidade dinâmica',
+      title: 'Aquecimento e mobilidade de superiores',
+      short: 'Mobilidade (planilha)',
       minutes: mobility,
       goal: 'Soltar as articulações que o treino vai usar, com movimentos leves e amplitude crescente.',
       drills: mobilityDrills.map(drill),
@@ -251,78 +250,55 @@ function upperSteps({ focus, minutes, items, exMap, lastByExercise, home, increm
   ];
 }
 
-function lowerSteps({ minutes, items, exMap, lastByExercise, knee, guidance, home, increment, notes }) {
-  const cardio = minutes >= 12 ? 5 : minutes >= 10 ? 4 : 3;
-  const activation = minutes >= 11 ? 2 : 0;
-  const mobility = minutes >= 14 ? 3 : 2;
-  const ramp = Math.max(3, minutes - cardio - activation - mobility);
-  const caution = knee?.level === 'caution';
+function lowerSteps({ minutes, items, exMap, lastByExercise, guidance, home, increment }) {
+  // planilha: mobilidade de inferiores + 4×15 agachamento com peso do corpo.
+  // Bicicleta leve antes é adaptação, só quando há tempo.
+  const bike = minutes >= 10 ? (minutes >= 12 ? 3 : 2) : 0;
+  const mobility = 3;
+  const squat = 3;
+  const ramp = Math.max(2, minutes - bike - mobility - squat);
 
-  const cardioDrills = home
-    ? ['march-home']
-    : caution ? ['bike-gentle', 'walk-easy'] : ['bike-easy', 'walk-easy'];
-
-  const mobIds = ['leg-swing-front', 'ankle-rock'];
-  if (mobility >= 3) mobIds.push('hip-openers');
-  if (!caution) mobIds.push('partial-squat');
-  if (!activation) mobIds.push('glute-bridge-act');
-
-  const actIds = [...LOWER_ACTIVATION.slice(0, 2)];
-  const allowedIso = (guidance?.allowedExerciseIds || []).some((id) => GUIDED_ISOMETRIC_IDS.includes(id));
-  if (allowedIso) actIds.push('iso-guided');
-
-  if (caution) {
-    notes.push('Joelho em cautela: o fortalecimento continua, mas sem progressão hoje. Amplitude confortável e cargas que não aumentem a dor.');
-  }
-
-  // séries preparatórias: o primeiro exercício e o primeiro que exige do joelho
+  const isLoaded = (ex) => ex && ex.type !== 'bodyweight';
   const first = items[0];
   const firstEx = exMap.get(first.exerciseId);
-  const isKneeDemanding = (ex) => ex && (ex.kneeRisk === 'moderate' || ex.kneeRisk === 'high');
-  const ramps = [rampSets(first, firstEx, lastByExercise.get(first.exerciseId), {
-    increment, kneeDemanding: isKneeDemanding(firstEx),
-  })];
-  const kneeItem = items.slice(1).find((it) => isKneeDemanding(exMap.get(it.exerciseId)));
-  if (kneeItem && !isKneeDemanding(firstEx)) {
-    ramps.push(rampSets(kneeItem, exMap.get(kneeItem.exerciseId), lastByExercise.get(kneeItem.exerciseId), {
-      increment, kneeDemanding: true,
-    }));
-  }
+  const ramps = [rampSets(first, firstEx, lastByExercise.get(first.exerciseId), { increment })];
+  const second = items.slice(1, 3).find((it) => isLoaded(exMap.get(it.exerciseId)) && exMap.get(it.exerciseId)?.muscleGroup !== firstEx?.muscleGroup);
+  if (second) ramps.push(rampSets(second, exMap.get(second.exerciseId), lastByExercise.get(second.exerciseId), { increment, feeler: true }));
 
-  const steps = [
-    {
-      kind: 'cardio',
-      title: home ? 'Aquecimento leve' : caution ? 'Bicicleta bem leve' : 'Bicicleta leve',
-      short: home ? 'Marcha leve' : 'Bicicleta leve',
-      minutes: cardio,
-      goal: 'Subir a temperatura do corpo e do tendão antes da carga. Se a bicicleta não for confortável para o joelho, troque pela caminhada.',
-      drills: cardioDrills.map(drill),
-    },
-    {
-      kind: 'mobility',
-      title: activation ? 'Mobilidade de quadril, tornozelo e joelho' : 'Mobilidade dinâmica + ativação de glúteo',
-      short: 'Mobilidade dinâmica',
-      minutes: mobility,
-      goal: 'Movimentos dinâmicos dentro de amplitudes confortáveis. Nada de forçar o fim do movimento.',
-      drills: mobIds.map(drill),
-    },
-  ];
-  if (activation) {
+  const steps = [];
+  if (bike) {
     steps.push({
-      kind: 'activation',
-      title: 'Ativação de glúteos e quadril',
-      short: 'Ativação',
-      minutes: activation,
-      goal: 'Glúteo médio ativo ajuda a manter o joelho alinhado durante o treino.',
-      drills: actIds.map(drill),
+      kind: 'cardio',
+      title: home ? 'Aquecimento leve' : 'Bicicleta leve',
+      short: home ? 'Marcha leve' : 'Bicicleta leve',
+      minutes: bike,
+      adapted: true,
+      goal: 'Adaptação: subir a temperatura antes da mobilidade da planilha.',
+      drills: [drill(home ? 'march-home' : 'bike-easy')],
     });
   }
+  steps.push({
+    kind: 'mobility',
+    title: 'Flexibilidade e mobilidade de inferiores',
+    short: 'Mobilidade (planilha)',
+    minutes: mobility,
+    goal: 'Bloco 01 da planilha: quadril, tornozelo e posterior em movimento.',
+    drills: [drill('th-lower-mobility'), drill('leg-swing-front'), drill('ankle-rock')],
+  });
+  steps.push({
+    kind: 'activation',
+    title: 'Agachamento com peso do corpo — 4 × 15',
+    short: 'Agachamento livre 4×15',
+    minutes: squat,
+    goal: 'Bloco 01 da planilha: ensaia o padrão do agachamento antes da carga.',
+    drills: [drill('th-bodyweight-squat'), ...((guidance?.allowedExerciseIds || []).some((id) => GUIDED_ISOMETRIC_IDS.includes(id)) ? [drill('iso-guided')] : [])],
+  });
   steps.push({
     kind: 'ramp',
     title: 'Séries preparatórias',
     short: 'Séries preparatórias',
     minutes: ramp,
-    goal: 'Carga e amplitude crescentes até a de trabalho. Não contam como série do treino.',
+    goal: 'Carga crescente até a de trabalho. Não contam como série do treino.',
     drills: [],
     ramps,
   });

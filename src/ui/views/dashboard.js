@@ -2,38 +2,33 @@ import { h } from '../../core/dom.js';
 import { navigate, refresh } from '../../core/router.js';
 import * as store from '../../core/store.js';
 import { today, formatDate, formatMinutes, weekDates, kg, dayLabel } from '../../core/format.js';
-import { planForDate, planForWeek, answerFootball, blockSummary, setLocation } from '../../logic/planner.js';
-import { kneeStatus } from '../../logic/knee.js';
+import { planForDate, planForWeek, answerFootball, blockSummary, setLocation, setRestDay } from '../../logic/planner.js';
 import { targetsFor, dayTotals } from '../../logic/nutrition.js';
 import { buildDayPlan, setDayBudget } from '../../logic/session-plan.js';
 import { DURATION_OPTIONS } from '../../logic/budget.js';
 import { stepLine } from '../../logic/warmup.js';
-import { pendingNextDayCheck } from '../../logic/knee-strength.js';
-import { KNEE_RESPONSES } from '../../logic/knee.js';
 import { extrasPrompt } from './extras.js';
 import { allocationStrip } from './prep.js';
 import { projectCard } from './project.js';
-import { saveKneeResponse, openNextDaySheet } from './knee.js';
+import { hybridCard } from './hybrid.js';
 import { page, topbar, iconAction, sectionTitle, safetyNote } from '../shell.js';
 import { startWorkoutFlow } from './workout.js';
 import { openDayActivitySheet } from './promise.js';
-import { openKneeCheckSheet } from './knee.js';
 import { toastOk } from '../components/toast.js';
 
 export async function dashboardView() {
   const date = today();
-  const [plan, weekPlans, log, streak, profile, measurement, knee] = await Promise.all([
+  const [plan, weekPlans, log, streak, profile, measurement] = await Promise.all([
     planForDate(date),
     planForWeek(date),
     store.dailyLog.get(date),
     store.promiseStreak(date),
     store.profile.get(),
     store.latestMeasurement(),
-    kneeStatus(date),
   ]);
 
-  const [foodTargets, foodTotals, dayInfo, nextDay] = await Promise.all([
-    targetsFor(date), dayTotals(date), buildDayPlan(plan, date), pendingNextDayCheck(date),
+  const [foodTargets, foodTotals, dayInfo] = await Promise.all([
+    targetsFor(date), dayTotals(date), buildDayPlan(plan, date),
   ]);
 
   const minutes = log?.minutes || 0;
@@ -48,13 +43,9 @@ export async function dashboardView() {
 
     promiseHero({ streak, minutes, goal, log, date }),
 
-    plan.question ? footballQuestion(plan.question) : null,
-
-    nextDay ? nextDayCard(nextDay, date) : null,
-
     todayCard(plan, date, dayInfo),
 
-    knee.level !== 'ok' ? kneeAlert(knee) : null,
+    await hybridCard(date),
 
     await projectCard(date),
 
@@ -72,7 +63,7 @@ export async function dashboardView() {
     h('div.row.row--between',
       h('div',
         h('div.card__title', 'Resumo da semana'),
-        h('div.card__sub', 'Treinos, minutos, progressão e joelho'),
+        h('div.card__sub', 'Treinos, minutos, progressão e cardio'),
       ),
       h('span.muted', '›'),
     )),
@@ -112,22 +103,6 @@ function promiseHero({ streak, minutes, goal, date }) {
 
 /* ---------------------------- futebol ---------------------------- */
 
-function footballQuestion(question) {
-  const answer = async (value) => {
-    await answerFootball(question.target, value);
-    toastOk(value ? 'Futebol confirmado ⚽' : 'Sem futebol — plano ajustado');
-    refresh();
-  };
-
-  return h('section.card.card--accent',
-    h('div.card__title', question.text),
-    question.hint ? h('p.muted', { style: { marginTop: '6px' } }, question.hint) : null,
-    h('div.btn-row.mt',
-      h('button.btn.btn--ball', { onClick: () => answer(true) }, 'SIM'),
-      h('button.btn.btn--ghost', { onClick: () => answer(false) }, 'NÃO'),
-    ),
-  );
-}
 
 /* ---------------------------- treino de hoje ---------------------------- */
 
@@ -139,14 +114,24 @@ export function todayCard(plan, date, dayInfo = null) {
   const items = alloc ? alloc.items : (strength?.template?.items || []);
   const reducedIds = new Map((alloc?.reduced || []).map((r) => [r.exerciseId, r]));
 
+  if (plan.isRest) {
+    return h('section.today-card', { style: { '--accent-color': 'var(--recover)' } },
+      h('div.today-card__kicker', `${plan.dayLabel} · descanso`),
+      h('div.today-card__title', '😴 Descanso completo'),
+      h('p.muted', { style: { marginTop: '8px' } }, 'Recuperar também é treino. Este dia não quebra a sua sequência — e se mudar de ideia, uma caminhada leve ou mobilidade contam para a promessa.'),
+      h('button.btn.btn--ghost.btn--block.mt', { onClick: async () => { await setRestDay(date, false); refresh(); } }, 'Voltar ao treino de hoje'),
+    );
+  }
+
   return h('section.today-card', { style: { '--accent-color': `var(--${accent})` } },
-    h('div.today-card__kicker', `${plan.dayLabel} · treino de hoje`),
+    h('div.today-card__kicker', `${plan.dayLabel} · treino de hoje${plan.programWeek ? ` · semana ${plan.programWeek.week}/12` : ''}`),
     h('div.today-card__title', main?.title || 'Dia livre'),
     h('div.today-card__meta',
       ...plan.blocks.map((b, i) => h(`span.pill.pill--${b.accent}`,
         i === 0 ? `${b.icon} ${blockSummaryFor(b, alloc) || b.title}`
           : `${b.icon} ${b.title}${alloc && (b.type === 'cardio' || b.type === 'recovery') ? ` · ${blockSummaryFor(b, alloc)}` : ''}`)),
-      plan.blocks.some((b) => b.provisional) ? h('span.pill.pill--warn', 'provisório') : null,
+      plan.blocks.some((b) => b.optional) ? h('span.pill', 'opcional') : null,
+      plan.programWeek && strength ? h('span.pill.pill--flame', `meta ${plan.programWeek.targetReps} reps`) : null,
     ),
 
     dayInfo ? durationPicker(date, dayInfo.budget) : null,
@@ -189,6 +174,18 @@ export function todayCard(plan, date, dayInfo = null) {
       }, '▶  Começar'),
       h('button.btn.btn--ghost', { onClick: () => navigate(`/dia/${date}`), style: { flex: '0 0 auto', minWidth: '58px' } }, 'ⓘ'),
     ),
+    h('div.btn-row', { style: { marginTop: '8px' } },
+      plan.dayKey === 'thu'
+        ? h('button.btn.btn--sm.btn--quiet', {
+          onClick: async () => { await answerFootball(date, !plan.footballToday); toastOk(plan.footballToday ? 'Futebol de hoje cancelado — nada é acumulado' : 'Futebol de volta'); refresh(); },
+        }, plan.footballToday ? 'Sem futebol hoje' : '⚽ Teve futebol')
+        : h('button.btn.btn--sm.btn--quiet', {
+          onClick: async () => { await answerFootball(date, !plan.footballToday); toastOk(plan.footballToday ? 'Futebol removido' : 'Futebol hoje — o plano foi ajustado'); refresh(); },
+        }, plan.footballToday ? 'Tirar o futebol' : '⚽ Futebol hoje'),
+      h('button.btn.btn--sm.btn--quiet', {
+        onClick: async () => { await setRestDay(date, true); toastOk('Descanso marcado — a sequência fica intacta'); refresh(); },
+      }, '😴 Descanso hoje'),
+    ),
   );
 }
 
@@ -218,23 +215,6 @@ function durationPicker(date, current) {
   );
 }
 
-/** "Como o joelho acordou?" — pergunta do dia seguinte a perna ou futebol. */
-function nextDayCard(pending, date) {
-  const answer = async (value) => {
-    await saveKneeResponse({ date, phase: 'next-day', value, refDate: pending.refDate, source: pending.source });
-    toastOk(value === 'worse' ? 'Registrado — hoje sem progressão de carga nas pernas.' : 'Obrigado — isso orienta a próxima progressão.');
-    refresh();
-  };
-  return h('section.card',
-    h('div.card__title', '🦵 Como o joelho acordou hoje?'),
-    h('p.muted', { style: { fontSize: '13px', margin: '4px 0 10px' } }, `Depois de ${pending.label}. É a resposta em 24 h que diz se a carga foi bem tolerada.`),
-    h('div.btn-row', { style: { flexWrap: 'wrap' } },
-      ...KNEE_RESPONSES['next-day'].map((r) => h(`button.btn.btn--sm.${r.tone === 'danger' ? 'btn--danger' : r.tone === 'ok' ? 'btn--primary' : 'btn--ghost'}`,
-        { onClick: () => answer(r.value) }, { better: 'Melhor', same: 'Igual', worse: 'Pior' }[r.value])),
-    ),
-    h('button.btn.btn--sm.btn--quiet.btn--block', { style: { marginTop: '6px' } , onClick: async () => { await openNextDaySheet(pending, date); refresh(); } }, 'Registrar com nota de 0 a 10'),
-  );
-}
 
 /** Alternador academia × casa — para o dia em que não dá para ir treinar fora. */
 export function locationSwitch(plan, date) {
@@ -253,18 +233,6 @@ export function locationSwitch(plan, date) {
 
 /* ---------------------------- joelho ---------------------------- */
 
-function kneeAlert(knee) {
-  const variant = knee.level === 'caution' ? 'danger' : 'warn';
-  return h(`section.card.card--${variant === 'danger' ? 'danger' : 'warn'}`,
-    h('div.row.row--between',
-      h('div.card__title', knee.level === 'caution' ? '⚠️ Cautela com o joelho hoje' : '🟡 Atenção ao joelho'),
-      h('button.btn.btn--sm.btn--ghost', { onClick: () => navigate('/joelho') }, 'Ver'),
-    ),
-    h('p.muted', { style: { marginTop: '8px' } }, knee.reason),
-    ...knee.messages.map((m) => h('p.muted', { style: { fontSize: '13px' } }, m)),
-    h('button.btn.btn--sm.btn--ghost.mt', { onClick: () => openKneeCheckSheet({ context: 'daily' }) }, 'Registrar como está agora'),
-  );
-}
 
 /* ---------------------------- semana ---------------------------- */
 

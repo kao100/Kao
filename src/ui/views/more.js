@@ -3,12 +3,10 @@
 import { h } from '../../core/dom.js';
 import * as store from '../../core/store.js';
 import { formatDate } from '../../core/format.js';
-import { kneeStatus } from '../../logic/knee.js';
 import { page, topbar, menuRow, sectionTitle, safetyNote } from '../shell.js';
 
 export async function moreView() {
-  const [knee, settings, guidance, equipment, photos, supplements] = await Promise.all([
-    kneeStatus(),
+  const [settings, guidance, equipment, photos, supplements] = await Promise.all([
     store.settings.get(),
     store.activeMedicalGuidance(),
     store.equipment.all(),
@@ -16,20 +14,12 @@ export async function moreView() {
     store.supplements.all(),
   ]);
 
-  const kneeSub = {
-    ok: 'Sem sinais de alerta nos registros recentes',
-    attention: '🟡 Atenção nos últimos registros',
-    caution: '🔴 Cautela — sem sugestão de aumento de carga',
-  }[knee.level];
 
   return page(
     topbar({ title: 'Mais' }),
 
     h('div.stack.stack--sm',
       sectionTitle('Saúde e acompanhamento'),
-      menuRow({ icon: '🦵', title: 'Joelho esquerdo', sub: kneeSub, to: '/joelho' }),
-      menuRow({ icon: '💪', title: 'Fortalecimento do joelho', sub: 'Exercícios, progressão e biblioteca', to: '/joelho/fortalecimento' }),
-      menuRow({ icon: '📄', title: 'Relatório semanal do joelho', sub: 'Exportar PDF para ortopedista/fisioterapeuta', to: '/joelho/relatorio' }),
       menuRow({
         icon: '🩺',
         title: 'Orientações médicas',
@@ -45,6 +35,7 @@ export async function moreView() {
 
     h('div.stack.stack--sm',
       sectionTitle('Treino'),
+      menuRow({ icon: '⚡', title: 'Programa híbrido — 12 semanas', sub: 'Etapas, volume por músculo, evolução e avaliação do ciclo', to: '/hibrido' }),
       menuRow({ icon: '💍', title: 'Projeto Casamento — 8 semanas', sub: 'Supinos, puxada, remada, ombros, medidas e fotos', to: '/projeto' }),
       menuRow({ icon: '📚', title: 'Biblioteca de exercícios', sub: 'Como identificar e executar cada exercício', to: '/biblioteca' }),
       menuRow({ icon: '🏭', title: 'Minha academia', sub: `${equipment.length} máquina(s) com foto`, to: '/academia' }),
@@ -67,6 +58,6 @@ export async function moreView() {
       menuRow({ icon: '⚙️', title: 'Ajustes e backup', sub: 'Perfil, descansos, exportar dados', to: '/ajustes' }),
     ),
 
-    safetyNote('Nunca treine "por cima" de dor articular ou de tendão. Desconforto muscular do treino é uma coisa; dor no joelho é outra — e merece avaliação profissional.'),
+    safetyNote('Se algum exercício incomodar, use "Trocar máquina" no treino: as alternativas equivalentes aparecem primeiro.', 'info'),
   );
 }

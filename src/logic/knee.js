@@ -93,11 +93,23 @@ export function responseLabel(phase, value) {
  * }>}
  */
 export async function kneeStatus(referenceDate = today()) {
-  const [allLogs, responses, guidance] = await Promise.all([
+  const [allLogs, responses, guidance, settings] = await Promise.all([
     store.painLogs.all(),
     store.kneeResponses.all(),
     store.activeMedicalGuidance(),
+    store.settings.get(),
   ]);
+  // v19: o acompanhamento do joelho saiu do treino, a seu pedido. Os registros
+  // antigos ficam guardados, mas não influenciam mais carga, aquecimento,
+  // complementos nem avisos.
+  if (settings?.kneeTracking === false) {
+    return {
+      level: 'ok', latest: null, baseline: null, avoidLoadIncrease: false,
+      stopProgression: false, seekProfessional: false,
+      trend: { direction: 'insufficient', label: '', recent: null, previous: null },
+      reason: 'Acompanhamento do joelho desligado.', messages: [], disabled: true,
+    };
+  }
   const logs = allLogs.filter((l) => l.date <= referenceDate).sort(byNewest);
   const messages = [];
   const trend = computeTrend(logs, referenceDate);

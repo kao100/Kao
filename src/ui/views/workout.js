@@ -18,17 +18,14 @@ import { exerciseFigure, resolveExerciseMedia } from '../components/figure.js';
 import { toast, toastOk } from '../components/toast.js';
 import { topbar, page, safetyNote, emptyState } from '../shell.js';
 import { exerciseSheet } from './exercise.js';
-import { openKneeCheckSheet } from './knee.js';
 import { extrasPrompt } from './extras.js';
 import { openReadinessSheet } from './readiness.js';
 import { checkSetRecords, checkSessionRecords, celebrationText, sessionAchievements, RECORD_TYPES } from '../../logic/records.js';
 import { buildDayPlan } from '../../logic/session-plan.js';
-import { evaluateKneeExercise, isKneeTracked } from '../../logic/knee-strength.js';
-import { KNEE_RESPONSES } from '../../logic/knee.js';
-import { kneeInfo, ROM_OPTIONS, romRank } from '../../data/exercises.js';
-import { chips } from '../components/inputs.js';
 import { renderPrep, inPrep, stopPrepTimer } from './prep.js';
-import { saveKneeResponse } from './knee.js';
+import { smartProgression } from '../../logic/progression.js';
+import { TECHNIQUES } from '../../data/hybrid.js';
+import { beepPhase } from '../../core/audio.js';
 
 /* ------------------------------------------------------------------ */
 /* Início do treino                                                     */
@@ -43,17 +40,10 @@ export async function startWorkoutFlow(plan, date = today()) {
   const footballBlock = plan.blocks.find((b) => b.type === 'football');
   const cardioBlock = plan.blocks.find((b) => b.type === 'cardio' || b.type === 'recovery');
 
-  // 1) Check do joelho antes de pernas e futebol
-  if (settings.askKneeBeforeLegsAndFootball !== false && plan.needsKneeCheck) {
-    const context = footballBlock ? 'pre-football' : 'pre-lower';
-    const answered = await openKneeCheckSheet({ context, date });
-    if (answered === 'cancel') return;
-  }
-
-  // 2) Check rápido de recuperação (opcional).
-  //    A pergunta do joelho só entra quando o dia exige das pernas.
+  // Check rápido de recuperação (opcional, desligável em Ajustes).
+  // Sem perguntas sobre o joelho: saíram a seu pedido na v19.
   if (settings.askRecoveryBeforeWorkout !== false) {
-    await openReadinessSheet({ date, optional: true, includeKnee: plan.needsKneeCheck });
+    await openReadinessSheet({ date, optional: true, includeKnee: false });
   }
 
   if (strength) {
@@ -178,51 +168,48 @@ async function renderTrainer(state, ctx) {
   const totalSets = item.sets || 1;
   const setNumber = Math.min(doneSets.length + 1, totalSets + 3);
 
-  const last = await store.lastPerformance(item.exerciseId, { beforeSessionId: session.id });
-  let progression = analyzeProgression({
+  const [last, history] = await Promise.all([
+    store.lastPerformance(item.exerciseId, { beforeSessionId: session.id }),
+    store.exerciseHistory(item.exerciseId),
+  ]);
+  const progression = smartProgression({
     item,
     last,
+    history: history.filter((h) => h.sessionId !== session.id),
     settings: ctx.settings,
     isolation: isIsolation(exercise),
-    kneeFlag: ctx.knee.avoidLoadIncrease
-      ? { avoidLoadIncrease: true, reason: ctx.knee.reason }
-      : null,
   });
-
-  // Fortalecimento do joelho: a carga só sobe quando a última sessão foi sem
-  // dor, o joelho acordou bem no dia seguinte e nada mais mudou. Uma variável
-  // por vez — repetições, depois amplitude, por último carga.
-  const kInfo = kneeInfo(item.exerciseId);
-  const kneeEval = kInfo && isKneeTracked(exercise)
-    ? await evaluateKneeExercise(item.exerciseId, { item, knee: ctx.knee, guidance: ctx.guidance, beforeSessionId: session.id })
-    : null;
-  if (kneeEval && !kneeEval.allowLoadIncrease && progression.status === 'ready') {
-    progression = {
-      ...progression,
-      status: 'building',
-      title: 'Carga: manter por enquanto',
-      message: 'As repetições chegaram ao topo, mas em exercício de joelho a carga só sobe quando os outros sinais deixam — veja abaixo.',
-      suggestedWeight: last?.topWeight ?? progression.suggestedWeight,
-    };
-  }
+  const tech = item.technique || 'reps';
+  const setIdx = doneSets.length;
+  const targetReps = tech === 'pyramid' ? (item.repsBySet?.[setIdx] ?? item.repsBySet?.at(-1) ?? item.repMax)
+    : tech === 'heavy-light' ? 6
+      : item.repMax;
 
   const media = exercise ? resolveExerciseMedia(exercise, ctx.gymEquipment) : null;
 
   /* ---- controles ---- */
   const lastSetHere = doneSets.at(-1);
-  const startWeight = lastSetHere?.weight ?? progression.suggestedWeight ?? last?.topWeight ?? 0;
-  const startReps = lastSetHere?.reps ?? item.repMax ?? 10;
+  const inc = ctx.settings?.weightIncrementKg ?? 2.5;
+  // pirâmide: a carga de cada série vem da MESMA série da última vez
+  const pyramidWeight = tech === 'pyramid' ? (last?.sets?.[setIdx]?.weight ?? null) : null;
+  const startWeight = tech === 'pyramid' && lastSetHere && pyramidWeight == null
+    ? (Number(lastSetHere.weight) || 0) + inc
+    : (pyramidWeight ?? lastSetHere?.weight ?? progression.suggestedWeight ?? last?.topWeight ?? 0);
+  const startReps = tech === 'pyramid' || tech === 'heavy-light' ? targetReps : (lastSetHere?.reps ?? item.repMax ?? 10);
   const startRir = lastSetHere?.rir ?? item.rir ?? 2;
 
   const weightInput = stepper({ value: startWeight, step: ctx.settings?.weightIncrementKg ?? 2.5, min: 0, max: 500, unit: 'kg', decimals: 1 });
   const repsInput = stepper({ value: startReps, step: 1, min: 0, max: 60, unit: 'reps', decimals: 0 });
   const rirInput = stepper({ value: startRir ?? 2, step: 1, min: 0, max: 5, unit: 'RIR', decimals: 0 });
-  const painInput = stepper({ value: lastSetHere?.pain ?? 0, step: 1, min: 0, max: 10, unit: 'dor', decimals: 0 });
   const timeInput = item.timeBased ? stepper({ value: lastSetHere?.durationSec ?? item.durationSec ?? 40, step: 5, min: 5, max: 600, unit: 'seg', decimals: 0 }) : null;
-  const lastRom = lastSetHere?.rom ?? last?.sets?.find((s) => s.rom)?.rom ?? null;
-  const lastPos = lastSetHere?.position ?? last?.sets?.find((s) => s.position)?.position ?? null;
-  const romCtl = kInfo?.trackRom ? chips({ options: ROM_OPTIONS.map((o) => ({ value: o.value, label: o.label })), value: lastRom }) : null;
-  const posCtl = kInfo?.positions ? chips({ options: kInfo.positions.map((p) => ({ value: p, label: p })), value: lastPos }) : null;
+
+  // etapas da série: drop-set (2 quedas) e 6 pesado + 12 leve (1 etapa leve)
+  const stageDefs = tech === 'dropset' ? [[0.75, 8], [0.55, 8]] : tech === 'heavy-light' ? [[0.6, item.lightReps || 12]] : [];
+  const lastDrops = lastSetHere?.drops || last?.sets?.[setIdx]?.drops || null;
+  const stages = stageDefs.map(([pct, reps], i) => ({
+    w: stepper({ value: lastDrops?.[i]?.weight ?? Math.max(0, Math.round((startWeight * pct) / inc) * inc), step: inc, min: 0, max: 500, unit: 'kg', decimals: 1 }),
+    r: stepper({ value: lastDrops?.[i]?.reps ?? reps, step: 1, min: 0, max: 60, unit: 'reps', decimals: 0 }),
+  }));
 
   const finishSet = async () => {
     unlockAudio();
@@ -237,56 +224,56 @@ async function renderTrainer(state, ctx) {
       reps: item.timeBased ? null : repsInput.getValue(),
       durationSec: item.timeBased ? timeInput.getValue() : null,
       rir: item.timeBased ? null : rirInput.getValue(),
-      pain: painInput.getValue(),
-      rom: romCtl ? romCtl.getValue() : null,
-      position: posCtl ? posCtl.getValue() : null,
+      pain: null,
+      technique: tech,
+      targetReps: item.timeBased ? null : targetReps,
+      drops: stages.length ? stages.map((st) => ({ weight: st.w.getValue(), reps: st.r.getValue() })) : null,
       warmup: false,
       ts: Date.now(),
     };
     await store.sets.save(row);
 
-    // carga E amplitude subindo juntas: avisa (uma variável por vez)
-    if (kInfo && doneSets.length === 0 && last) {
-      const lastMaxRom = Math.max(0, ...(last.sets || []).map((s) => romRank(s.rom) || 0));
-      const romUp = romRank(row.rom) && lastMaxRom && romRank(row.rom) > lastMaxRom;
-      const loadUp = (Number(row.weight) || 0) > (Number(last.topWeight) || 0);
-      if (romUp && loadUp) {
-        toast('Carga e amplitude subiram ao mesmo tempo. Para o tendão, progrida uma coisa por vez — volte uma delas ao valor anterior.', { type: 'warn', ms: 6500 });
-      }
-    }
     state.sets.push(row);
     haptic([12, 40, 12]);
 
     const records = await checkSetRecords(row, exercise);
     for (const record of records) celebrate(record);
 
-    if (row.pain >= 4) {
-      toast('Dor registrada. Se ela for importante ou piorar, reduza a carga e converse com seu ortopedista/fisioterapeuta.', { type: 'warn', ms: 5000 });
-    }
+    const here = state.itemIndex;
+    const nowDone = state.sets.filter((s) => s.itemIndex === here).length;
+    session.items[here].completedSets = nowDone;
 
-    const nowDone = state.sets.filter((s) => s.itemIndex === state.itemIndex).length;
-    if (nowDone >= totalSets) {
-      // avança para o próximo exercício
-      state.itemIndex += 1;
-      state.setIndex = 0;
-    } else {
-      state.setIndex = nowDone;
+    // BI-SET: A → B sem descanso; B → volta para A (com descanso) até acabar
+    const partnerNext = item.technique === 'biset' && item.bisetWith && items[here + 1]?.exerciseId === item.bisetWith ? here + 1 : null;
+    const partnerPrev = item.technique === 'biset' && !item.bisetWith && items[here - 1]?.bisetWith === item.exerciseId ? here - 1 : null;
+    const doneAt = (i) => state.sets.filter((s) => s.itemIndex === i).length;
+    let bisetMove = null;
+    if (partnerNext != null && doneAt(partnerNext) < (items[partnerNext].sets || 1)) bisetMove = 'toB';
+    else if (partnerPrev != null && doneAt(partnerPrev) < (items[partnerPrev].sets || 1)) bisetMove = 'toA';
+
+    if (bisetMove === 'toB') state.itemIndex = here + 1;
+    else if (bisetMove === 'toA') state.itemIndex = here - 1;
+    else if (partnerPrev != null || nowDone >= totalSets) {
+      // fim do par ou do exercício: segue para o próximo ainda não concluído
+      let next = here + 1;
+      while (items[next] && doneAt(next) >= (items[next].sets || 1)) next += 1;
+      state.itemIndex = next;
     }
+    state.setIndex = doneAt(state.itemIndex);
     session.cursor = { itemIndex: state.itemIndex, setIndex: state.setIndex };
-    session.items[state.itemIndex - (nowDone >= totalSets ? 1 : 0)].completedSets = nowDone;
     await store.sessions.save(session);
 
     // Descanso entre SÉRIES e descanso entre EXERCÍCIOS são coisas diferentes.
     // Entre séries do mesmo exercício, o tempo longo é o que sustenta a carga.
     // Entre exercícios você troca de aparelho, regula o banco e muda de músculo
     // — aqui o tempo longo é só tempo parado.
-    const trocouDeExercicio = nowDone >= totalSets;
-    if (trocouDeExercicio && exercise && isKneeTracked(exercise)) {
-      askKneeResponse(item, session);
-    }
-    const pausa = trocouDeExercicio
-      ? (ctx.settings?.restBetweenExercisesSec ?? 60)
-      : Math.round((item.restSec || 0) * (ctx.settings?.restPace ?? 1));
+    const trocouDeExercicio = state.itemIndex !== here && !bisetMove;
+    const partnerRest = bisetMove === 'toA' ? (items[here - 1].restSec || 60) : null;
+    const pausa = bisetMove === 'toB' ? 0
+      : partnerRest != null ? Math.round(partnerRest * (ctx.settings?.restPace ?? 1))
+        : trocouDeExercicio ? (ctx.settings?.restBetweenExercisesSec ?? 60)
+          : Math.round((item.restSec || 0) * (ctx.settings?.restPace ?? 1));
+    if (bisetMove === 'toB') toast(`Bi-set: agora ${items[here + 1].exerciseName}, sem descanso`, { ms: 2500 });
     if (ctx.settings?.restAutoStart !== false && pausa > 0 && state.itemIndex < session.items.length) {
       startRest(state, pausa, ctx);
     }
@@ -326,9 +313,16 @@ async function renderTrainer(state, ctx) {
 
     item.permission?.state === 'forbidden'
       ? safetyNote(`Este exercício está marcado como NÃO liberado nas suas orientações médicas. ${item.permission.note}`, 'danger')
-      : item.provisional || exercise?.needsMedicalReview
-        ? safetyNote('Exercício provisório: confirme carga e amplitude com seu ortopedista/fisioterapeuta. Nada de treinar com dor no tendão patelar.', '')
-        : null,
+      : null,
+
+    /* técnica da planilha */
+    tech !== 'reps' && TECHNIQUES[tech]
+      ? h('div.tech.clickable', { onClick: () => techniqueSheet(tech, item, items) },
+        h('span.pill.pill--flame', TECHNIQUES[tech].short.toUpperCase()),
+        h('span.grow', techniqueLine(tech, item, items, setIdx)),
+        h('span.muted', 'como fazer ›'),
+      )
+      : null,
 
     /* imagem */
     media ? h('div.clickable', { onClick: () => exerciseSheet(exercise, { item }) },
@@ -351,7 +345,11 @@ async function renderTrainer(state, ctx) {
           h('span.trainer__setnum', `Série ${Math.min(doneSets.length + 1, totalSets)}`),
           h('span', `de ${totalSets}`),
         ),
-        h('span.pill', item.timeBased ? `${item.durationSec}s` : `${item.repMin}–${item.repMax} reps · RIR ${item.rir ?? 2}`),
+        h('span.pill', item.timeBased ? `${item.durationSec}s`
+          : tech === 'pyramid' ? `meta ${targetReps} reps (pirâmide)`
+            : tech === 'heavy-light' ? `6 pesado + ${item.lightReps || 12} leve`
+              : tech === 'dropset' ? `${item.repMin}–${item.repMax} + 2 drops`
+                : `${item.weekTarget ? `meta ${item.weekTarget}` : `${item.repMin}–${item.repMax}`} reps · RIR ${item.rir ?? 2}`),
       ),
       h('div.setdots', { style: { marginTop: '10px' } },
         ...Array.from({ length: Math.max(totalSets, doneSets.length) }, (_, i) => {
@@ -362,7 +360,7 @@ async function renderTrainer(state, ctx) {
             class: `${cls} setdot--editable`,
             title: 'Tocar para corrigir',
             onClick: () => openEditSetSheet(d, item, state, ctx),
-          }, item.timeBased ? `${d.durationSec}s` : `${num(d.weight, 1)}×${d.reps}`);
+          }, item.timeBased ? `${d.durationSec}s` : `${num(d.weight, 1)}×${d.reps}${d.drops?.length ? '+' : ''}`);
         }),
       ),
       doneSets.length
@@ -378,10 +376,7 @@ async function renderTrainer(state, ctx) {
     h(`div.card.card--tight${progression.status === 'ready' ? '.card--accent' : ''}`,
       h('div.card__title', progression.title),
       h('p.muted', { style: { margin: '6px 0 0', fontSize: '13.5px' } }, progression.message),
-      kneeEval
-        ? h(`div.safety${kneeEval.status === 'reduce' || kneeEval.status === 'blocked' ? '.safety--danger' : kneeEval.status === 'progress' ? '.safety--info' : ''}`,
-          { style: { marginTop: '8px' } }, `🦵 ${kneeEval.title}: ${kneeEval.message}`)
-        : null,
+
       progression.status === 'ready'
         ? h('button.btn.btn--sm.btn--primary.mt', {
           onClick: () => { weightInput.setValue(progression.suggestedWeight); toastOk(`Carga sugerida: ${num(progression.suggestedWeight, 1)} kg`); },
@@ -390,19 +385,19 @@ async function renderTrainer(state, ctx) {
     ),
 
     /* entradas */
+    tech === 'tabata' ? tabataCard(item, async (secs) => { timeInput.setValue(secs); await finishSet(); }) : null,
+
     item.timeBased
       ? h('div.stack.stack--sm', h('div.field__label', 'Tempo da série'), timeInput)
       : h('div.stack.stack--sm',
-        h('div.field__label', 'Carga'), weightInput,
+        h('div.field__label', tech === 'heavy-light' ? 'Etapa 1 — carga pesada' : stages.length ? 'Série principal — carga' : 'Carga'), weightInput,
         h('div.field__label', 'Repetições'), repsInput,
-        h('div.setgrid',
-          h('div', h('div.field__label', 'RIR'), rirInput),
-          h('div', h('div.field__label', 'Dor (0–10)'), painInput),
-        ),
+        h('div.field__label', 'RIR'), rirInput,
       ),
-    item.timeBased ? h('div', h('div.field__label', 'Dor (0–10)'), painInput) : null,
-    romCtl ? h('div', h('div.field__label', kInfo.load === 'isometric' ? 'Ângulo / amplitude' : 'Amplitude usada'), romCtl) : null,
-    posCtl ? h('div', h('div.field__label', 'Posição dos pés'), posCtl) : null,
+    ...stages.map((st, i) => h('div.stage',
+      h('div.field__label', tech === 'heavy-light' ? `Etapa 2 — carga leve (${item.lightReps || 12} reps)` : `Drop ${i + 1} — sem descanso`),
+      h('div.setgrid', h('div', st.w), h('div', st.r)),
+    )),
 
     item.notes ? h('div.safety.safety--info', item.notes) : null,
 
@@ -444,6 +439,78 @@ async function renderTrainer(state, ctx) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Técnicas da planilha                                                 */
+/* ------------------------------------------------------------------ */
+
+function techniqueLine(tech, item, items, setIdx) {
+  if (tech === 'pyramid') return `Série ${setIdx + 1}: ${(item.repsBySet || [])[setIdx] ?? '—'} reps — carga sobe a cada série (${(item.repsBySet || []).join('-')})`;
+  if (tech === 'dropset') return 'Série até quase a falha + 2 quedas de carga, sem descanso';
+  if (tech === 'heavy-light') return `${item.repMax} pesadas → reduz a carga → ${item.lightReps || 12} leves`;
+  if (tech === 'biset') {
+    const mate = item.bisetWith
+      ? items.find((x) => x.exerciseId === item.bisetWith)
+      : items.find((x) => x.bisetWith === item.exerciseId);
+    return `Junto com ${mate?.exerciseName || 'o próximo exercício'} — um seguido do outro, descanso no fim do par`;
+  }
+  if (tech === 'tabata') return `${item.sets} sequências de 8 × (20 s forte / 10 s pausa)`;
+  return '';
+}
+
+function techniqueSheet(tech, item, items) {
+  const t = TECHNIQUES[tech];
+  openSheet({
+    title: t.name,
+    content: (close) => h('div.stack',
+      h('p', t.how),
+      h('p.muted', { style: { fontSize: '13px' } }, techniqueLine(tech, item, items, 0)),
+      item.adapted ? safetyNote(`Adaptação personalizada: ${item.adapted}`, 'info') : null,
+      h('button.btn.btn--primary.btn--block', { onClick: close }, 'Entendi'),
+    ),
+  });
+}
+
+/** Cronômetro de Tabata: 8 × (20 s / 10 s), com bipe a cada troca. */
+function tabataCard(item, onDone) {
+  const ROUNDS = 8; const WORK = 20; const REST = 10;
+  let timer = null;
+  const label = h('div.tabata__phase', 'Pronto');
+  const clock = h('div.tabata__clock', '00:20');
+  const round = h('div.muted', `Rodada 0 de ${ROUNDS}`);
+  const btn = h('button.btn.btn--flame.btn--block', '▶  Iniciar Tabata');
+  const box = h('div.card.card--tight.tabata', label, clock, round, btn);
+  btn.addEventListener('click', () => {
+    if (timer) { clearInterval(timer); timer = null; btn.textContent = '▶  Continuar'; return; }
+    unlockAudio();
+    let r = Number(box.dataset.r || 1); let phase = box.dataset.ph || 'work';
+    let left = Number(box.dataset.left || WORK);
+    btn.textContent = '⏸  Pausar';
+    const paint = () => {
+      label.textContent = phase === 'work' ? 'FORTE' : 'PAUSA';
+      box.classList.toggle('tabata--rest', phase !== 'work');
+      clock.textContent = mmss(left);
+      round.textContent = `Rodada ${r} de ${ROUNDS}`;
+      box.dataset.r = r; box.dataset.ph = phase; box.dataset.left = left;
+    };
+    paint();
+    timer = setInterval(() => {
+      if (!document.body.contains(box)) { clearInterval(timer); return; }
+      left -= 1;
+      if (left <= 0) {
+        if (phase === 'work') { phase = 'rest'; left = REST; beepPhase(); haptic(20); } else if (r < ROUNDS) { r += 1; phase = 'work'; left = WORK; beepDone(); haptic([20, 40, 20]); } else {
+          clearInterval(timer); timer = null; beepFinish();
+          label.textContent = 'SEQUÊNCIA CONCLUÍDA';
+          delete box.dataset.r; delete box.dataset.ph; delete box.dataset.left;
+          onDone(ROUNDS * (WORK + REST));
+          return;
+        }
+      }
+      paint();
+    }, 1000);
+  });
+  return box;
+}
+
+/* ------------------------------------------------------------------ */
 /* Reconhecimento de recorde                                            */
 /* ------------------------------------------------------------------ */
 
@@ -471,7 +538,6 @@ function openEditSetSheet(row, item, state, ctx) {
       const reps = item.timeBased ? null : stepper({ value: row.reps ?? 0, step: 1, min: 0, max: 60, unit: 'reps', decimals: 0 });
       const duration = item.timeBased ? stepper({ value: row.durationSec ?? 40, step: 5, min: 5, max: 600, unit: 'seg', decimals: 0 }) : null;
       const rir = item.timeBased ? null : stepper({ value: row.rir ?? 2, step: 1, min: 0, max: 5, unit: 'RIR', decimals: 0 });
-      const pain = stepper({ value: row.pain ?? 0, step: 1, min: 0, max: 10, unit: 'dor', decimals: 0 });
 
       return h('div.stack',
         item.timeBased
@@ -481,7 +547,6 @@ function openEditSetSheet(row, item, state, ctx) {
             h('div.field', h('label.field__label', 'Repetições'), reps),
             h('div.field', h('label.field__label', 'RIR'), rir),
           ),
-        h('div.field', h('label.field__label', 'Dor (0–10)'), pain),
         h('button.btn.btn--primary.btn--block', {
           onClick: async () => {
             const updated = {
@@ -490,7 +555,6 @@ function openEditSetSheet(row, item, state, ctx) {
               reps: item.timeBased ? null : reps.getValue(),
               durationSec: item.timeBased ? duration.getValue() : null,
               rir: item.timeBased ? null : rir.getValue(),
-              pain: pain.getValue(),
             };
             await store.sets.save(updated);
             const i = state.sets.findIndex((s) => s.id === row.id);
@@ -659,7 +723,7 @@ async function openSwapSheet(state, ctx) {
     h('div.list-item__title', ex.namePt),
     h('div.list-item__sub', `${ex.muscleGroup} · ${ex.atHome ? 'sem equipamento' : ex.nameEn}`),
   ),
-  ex.kneeRisk === 'high' ? h('span.pill.pill--warn', 'joelho') : null);
+  null);
 
   openSheet({
     title: 'Trocar exercício',
@@ -669,31 +733,6 @@ async function openSwapSheet(state, ctx) {
       ...alternatives.map((ex) => row(ex, close, true)),
       h('div.field__label', { style: { marginTop: '10px' } }, 'Todos os exercícios'),
       ...others.slice(0, 40).map((ex) => row(ex, close)),
-    ),
-  });
-}
-
-/**
- * "Como o joelho respondeu?" ao fim de cada exercício de perna.
- * Três toques possíveis — e pular é sempre uma opção.
- */
-function askKneeResponse(item, session) {
-  openSheet({
-    title: 'Como o joelho respondeu?',
-    content: (close) => h('div.stack',
-      h('p.muted', item.exerciseName || ''),
-      ...KNEE_RESPONSES.during.map((r) => h(`button.btn.btn--block.${r.tone === 'danger' ? 'btn--danger' : r.tone === 'ok' ? 'btn--primary' : 'btn--ghost'}`, {
-        onClick: async () => {
-          await saveKneeResponse({ date: session.date, phase: 'during', value: r.value, exerciseId: item.exerciseId, sessionId: session.id });
-          close();
-          if (r.value === 'worse') {
-            toast('Registrado. Nos próximos exercícios, reduza carga ou amplitude — e se a dor seguir subindo, pare as pernas por hoje.', { type: 'warn', ms: 6500 });
-          } else {
-            toastOk('Resposta do joelho salva');
-          }
-        },
-      }, r.label)),
-      h('button.btn.btn--quiet.btn--block', { onClick: close }, 'Pular'),
     ),
   });
 }
@@ -827,22 +866,6 @@ export async function workoutSummaryView(session) {
       )
       : null,
 
-    sessionSets.some((s) => isKneeTracked(exMap.get(s.exerciseId)))
-      ? h('div.card',
-        h('div.card__title', '🦵 E o joelho, depois do treino?'),
-        h('p.muted', { style: { fontSize: '13px', margin: '6px 0 10px' } }, 'Amanhã o app vai perguntar como ele acordou — é essa resposta que decide a próxima progressão.'),
-        h('div.stack.stack--sm', ...KNEE_RESPONSES.after.map((r) => h(`button.btn.btn--sm.btn--block.${r.tone === 'danger' ? 'btn--danger' : r.tone === 'ok' ? 'btn--primary' : 'btn--ghost'}`, {
-          onClick: async (e) => {
-            await saveKneeResponse({ date: session.date, phase: 'after', value: r.value, sessionId: session.id });
-            e.target.closest('.card').querySelectorAll('button').forEach((b) => { b.disabled = true; });
-            toastOk('Registrado');
-          },
-        }, r.label))),
-        h('button.btn.btn--ghost.btn--block.mt', { onClick: () => openKneeCheckSheet({ context: 'post-lower', date: session.date }) },
-          'Registrar com nota de 0 a 10'),
-      )
-      : h('button.btn.btn--ghost.btn--block', { onClick: () => openKneeCheckSheet({ context: 'post-workout', date: session.date }) },
-        '🦵 Registrar como o joelho ficou'),
 
     h('button.btn.btn--quiet.btn--block', { onClick: () => navigate('/') }, 'Voltar ao início'),
   );

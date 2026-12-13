@@ -31,7 +31,6 @@ export async function exerciseCardContent(exercise, { item = null, compact = fal
     ? analyzeProgression({
       item, last, settings,
       isolation: isIsolation(exercise),
-      kneeFlag: knee.avoidLoadIncrease ? { avoidLoadIncrease: true, reason: knee.reason } : null,
     })
     : null;
 
@@ -47,8 +46,6 @@ export async function exerciseCardContent(exercise, { item = null, compact = fal
       h('span.pill.pill--volt', exercise.muscleGroup),
       h('span.pill', EQUIP_LABEL[exercise.type] || exercise.type),
       ...(exercise.secondary || []).slice(0, 3).map((s) => h('span.pill', s)),
-      exercise.kneeRisk === 'high' ? h('span.pill.pill--danger', 'exige do joelho') : null,
-      exercise.kneeRisk === 'moderate' ? h('span.pill.pill--warn', 'atenção ao joelho') : null,
     ),
 
     permission.state === 'forbidden'
@@ -68,6 +65,9 @@ export async function exerciseCardContent(exercise, { item = null, compact = fal
           media.myPhotos.length ? '📷 Minhas máquinas' : '📷 Foto da minha máquina'),
         h('button.btn.btn--sm.btn--ghost', { onClick: () => openMediaSheet(exercise) }, '🖼 Imagem externa'),
       ) : null,
+      exercise.videoUrl
+        ? h('a.btn.btn--sm.btn--flame.btn--block', { href: exercise.videoUrl, target: '_blank', rel: 'noopener' }, '▶ Vídeo demonstrativo (Time Híbrido)')
+        : null,
       exercise.media?.length
         ? h('p.muted', { style: { fontSize: '11.5px' } },
           `Créditos: ${exercise.media.map((m) => creditLine(m)).join(' · ')}`)
@@ -97,12 +97,17 @@ export async function exerciseCardContent(exercise, { item = null, compact = fal
       h('div.card__title', 'Prescrição de hoje'),
       h('div.kv', { style: { marginTop: '6px' } },
         kvRow('Séries', String(item.sets)),
-        kvRow('Repetições', item.timeBased ? `${item.durationSec}s por série` : `${item.repMin}–${item.repMax}`),
+        kvRow('Repetições', item.timeBased ? `${item.durationSec}s por série`
+          : item.repsBySet ? item.repsBySet.join('-') + ' (pirâmide)'
+            : item.technique === 'heavy-light' ? `6 pesado + ${item.lightReps || 12} leve`
+              : item.weekTarget ? `meta ${item.weekTarget} (${item.repMin}–${item.repMax})` : `${item.repMin}–${item.repMax}`),
+        item.technique && item.technique !== 'reps' ? kvRow('Técnica', item.technique) : null,
         kvRow('RIR alvo', item.rir == null ? '—' : String(item.rir)),
         kvRow('Descanso', item.restSec ? formatMinutes(item.restSec / 60) : '—'),
         kvRow('Última carga', last ? formatLastSets(last) : 'sem registro'),
         progression ? kvRow('Sugestão de hoje', progression.suggestedWeight != null ? `${num(progression.suggestedWeight, 1)} kg` : '—') : null,
       ),
+      item.adapted ? h('p.muted', { style: { fontSize: '12.5px' } }, `Adaptação personalizada: ${item.adapted}`) : null,
       progression ? h('p.muted', { style: { fontSize: '13px' } }, progression.message) : null,
     ) : null,
 
@@ -213,7 +218,6 @@ export async function alternativesCard(exercise) {
         h('div.list-item__sub', `${ex.muscleGroup} · ${EQUIP_LABEL[ex.type] || ex.type}`),
       ),
       permission.state === 'forbidden' ? h('span.pill.pill--danger', 'não liberado') : null,
-      ex.kneeRisk === 'high' ? h('span.pill.pill--warn', 'exige joelho') : null,
       h('span.muted', '›'),
     );
   };
@@ -226,10 +230,6 @@ export async function alternativesCard(exercise) {
       h('div.field__label', 'Na academia'), ...gym.map(row)) : null,
     home.length ? h('div.stack.stack--sm', { style: { marginTop: '10px' } },
       h('div.field__label', 'Sem equipamento / em casa'), ...home.map(row)) : null,
-    exercise.kneeRisk === 'moderate' || exercise.kneeRisk === 'high'
-      ? h('p.muted', { style: { fontSize: '12.5px', marginTop: '10px' } },
-        'As alternativas também exigem do joelho em graus diferentes — as marcadas como dominantes de quadril (ponte, stiff, elevação de quadril) costumam ser as mais leves para o tendão patelar. Confirme com seu ortopedista/fisioterapeuta.')
-      : null,
   );
 }
 

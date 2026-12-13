@@ -13,7 +13,45 @@
  * Cada drill traz a ilustração (SVG próprio, offline), a dose e o "como".
  */
 
+import { PROGRAM_VIDEOS, VIDEOS } from './exercises.js';
+
 export const DRILLS = {
+  /* ---------------- aquecimentos da planilha do Time Híbrido ---------------- */
+  'th-upper-mobility': {
+    name: 'Aquecimento/mobilidade pré-treino de superiores (Time Híbrido)',
+    illustration: 'armCircles',
+    dose: 'sequência do vídeo',
+    video: PROGRAM_VIDEOS.upperWarmup,
+    source: 'planilha',
+    how: [
+      'Siga a sequência do vídeo da planilha: ombros, escápulas, cotovelos e punhos.',
+      'Movimentos dinâmicos, amplitude crescente, sem alongamento parado longo.',
+    ],
+  },
+  'th-lower-mobility': {
+    name: 'Flexibilidade e mobilidade de inferiores (Time Híbrido)',
+    illustration: 'legSwing',
+    dose: 'sequência do vídeo',
+    video: PROGRAM_VIDEOS.lowerMobility,
+    source: 'planilha',
+    how: [
+      'Siga a sequência do vídeo da planilha: quadril, tornozelo e posterior de coxa.',
+      'Dinâmico e em amplitude confortável.',
+    ],
+  },
+  'th-bodyweight-squat': {
+    name: 'Agachamento com peso do corpo — 4 × 15',
+    illustration: 'boxSquat',
+    dose: '4 × 15 (bloco 01 da planilha)',
+    video: VIDEOS['bodyweight-squat'],
+    source: 'planilha',
+    how: [
+      'Pés na largura dos ombros, desça levando o quadril para trás.',
+      'Ritmo controlado; a profundidade aumenta a cada série.',
+      'É aquecimento: não conta como série de trabalho.',
+    ],
+  },
+
   /* ---------------- aquecimento cardiovascular ---------------- */
   'bike-easy': {
     name: 'Bicicleta ergométrica leve',

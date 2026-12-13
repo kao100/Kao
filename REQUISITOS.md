@@ -364,6 +364,45 @@ As séries do complemento são gravadas como quaisquer outras: contam para
 volume, recordes, relatório semanal e promessa do dia. A sessão fica marcada
 com `extraId` e sem `templateId`, então não interfere na progressão programada.
 
+## Programa híbrido de 12 semanas — Time Híbrido (décima sétima rodada)
+
+Base técnica: a planilha personalizada do Time Híbrido (93 páginas; nenhum
+dado pessoal dela foi copiado para o código). Implementado em
+`data/hybrid.js` (programa, fichas por etapa, corrida, técnicas),
+`logic/hybrid-progress.js` (evolução e avaliação do ciclo) e `/hibrido`.
+
+| # | Pedido | Status | Onde / observação |
+|---|---|---|---|
+| 2 | Análise integral do PDF | ✅ | exercícios, séries/reps por semana, técnicas, etapas, aquecimentos, Tabata, corrida 3 km, zonas Z1–Z5 e 35 links de vídeo extraídos |
+| 3 | Reformulação dos treinos com os exercícios da planilha | ✅ | 18 fichas (6 dias × 3 etapas); adaptações marcadas item a item (`adapted`) |
+| 4 | Nova divisão semanal com as regras do futebol | ✅ | seg peito/ombros/bíceps + corrida · ter pernas moderado · qua costas/tríceps · qui futebol · sex peito/costas/ombros · sáb pernas · dom braços + Zona 2 opcional |
+| 5 | Remoção dos questionários do joelho | ✅ | sem check pré-treino, sem escala de dor na série, sem pergunta do dia seguinte, sem bloqueio de progressão; registros antigos guardados em Ajustes → Registros antigos do joelho |
+| 6 | Periodização 12 semanas, novo ciclo | ✅ | etapas Base/Consolidação/Alvo, metas 15-12-10-15 · 12-10-8-12 · 10-8-6-10; avaliação e "Iniciar novo ciclo" em `/hibrido` |
+| 7 | Prioridade de tronco e volumes de referência | ✅ | por semana: peito 15, costas 17, ombros 13–14, bíceps 9, tríceps 7, posterior 7, panturrilha 7, core 7; quadríceps 14 (acima da faixa 8–12, ver decisões) |
+| 8 | Seletor 30/40/60/90/120 recalculando tudo | ✅ | seleção e séries por prioridade, descanso de isoladores reduzido e bi-sets automáticos em 30–40 min, aquecimento por duração, corrida só inteira |
+| 9 | Técnicas avançadas | ✅ | pirâmide, drop-set (2 quedas), 6 pesado + 12 leve, bi-set com navegação automática, Tabata com cronômetro; etapas registradas separadamente |
+| 10 | Aquecimento específico | ✅ | vídeos da planilha (superiores, inferiores + 4×15 agachamento) + séries preparatórias por intensidade da semana |
+| 11–12 | Cardio híbrido e esteira guiada | ✅ | corrida da planilha na segunda, Zona 2 no domingo, prova 3 km no domingo da semana 12; zonas, %FCmáx, bpm, velocidades aprendidas, inclinação até 15% |
+| 13 | Progressão adaptativa | ✅ | `smartProgression`: progressão dupla, meta da semana pelo 1RM estimado, queda de desempenho, carga travada |
+| 14 | Biblioteca com vídeos | ✅ | 23 exercícios novos; vídeo original em 35 exercícios/aquecimentos |
+| 15 | Inteligência de volume | ✅ | compensação parcial (+1 série, até 2 por grupo) de peito/costas/ombros quando um treino da semana foi mais curto |
+| 16 | Descanso sem penalidade | ✅ | "😴 Descanso hoje": dia neutro na sequência |
+| 18 | Dashboard de evolução | ✅ | card do programa no Início + `/hibrido` |
+
+Decisões técnicas:
+- A planilha prevê 3 corridas (ter, qui, sáb) e 5 fichas sem dia fixo. Com
+  futebol na quinta e pernas ter/sáb, ficou 1 corrida da progressão (segunda,
+  a sessão mais exigente da semana) + Zona 2 leve no domingo. As outras
+  sessões da semana ficam acessíveis no cardio guiado.
+- Terça é a versão moderada das pernas (3 séries, RIR 3, sem pirâmide); o
+  treino completo da planilha fica no sábado. Ainda assim o quadríceps soma 14
+  séries (a planilha, nas etapas 2–3, soma 24).
+- A planilha não informa descanso: o app usa 2 min nos compostos e 60–75 s nos
+  isoladores (ajustáveis).
+- Inconsistências da planilha: ficha E das semanas 7–12 com o rótulo da semana
+  anterior (e sem a da semana 12), extensora sem repetições na semana 6, links
+  vazios no face pull e link duplicado na semana 4.
+
 ## Fotos da academia revisadas (décima sexta rodada)
 
 Você encontrou o crucifixo e o posterior de ombro com a mesma foto. A revisão

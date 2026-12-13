@@ -53,12 +53,18 @@ const LOWER_PRIORITY = {
 const EXERCISE_PRIORITY = {
   'lateral-raise': 8.5,  // deltoide lateral = largura visual
   'reverse-fly': 7.5,    // posterior de ombro
-  'hip-abduction': 7,    // glúteo médio: alinhamento do joelho
+  'hip-abduction': 7,    // glúteo médio
+  'front-raise': 7,      // o deltoide anterior já trabalha nos supinos
+  'face-pull': 7.5,      // posterior de ombro
+  'tabata-abs': 4.5,
+  'hanging-knee-raise': 4,
 };
 
 const ISOLATION_IDS = new Set([
   'lateral-raise', 'reverse-fly', 'biceps-curl', 'hammer-curl', 'triceps-pushdown',
   'pec-deck', 'cable-crossover', 'leg-extension', 'leg-curl', 'calf-raise', 'hip-abduction', 'cable-crunch',
+  'front-raise', 'incline-db-fly', 'concentration-curl', 'ez-bar-curl', 'face-pull', 'rope-pushdown',
+  'straight-arm-pulldown', 'lying-leg-curl', 'seated-leg-curl',
 ]);
 
 export function itemPriority(item, ex, region) {
@@ -93,6 +99,15 @@ export function trimToFit(items, targetMin, { region = 'upper', exMap = new Map(
   const dropped = [];
   const nameOf = (it) => exMap.get(it.exerciseId)?.namePt || it.exerciseName || it.exerciseId;
 
+  const pairOf = (a, b) => a.technique === 'biset' && b.technique === 'biset'
+    && (a.bisetWith === b.exerciseId || b.bisetWith === a.exerciseId) && Math.abs(a._i - b._i) === 1;
+  const dropPartner = (gone) => {
+    const mate = list.find((x) => pairOf(x, gone));
+    if (!mate) return;
+    list.splice(list.indexOf(mate), 1);
+    dropped.push(mate);
+    removed.push({ exerciseId: mate.exerciseId, name: nameOf(mate), sets: mate._origSets, reason: 'sai junto com o par do bi-set' });
+  };
   const over = () => estimateItemsMinutes(list) > targetMin + TOLERANCE_MIN;
   let guard = 200;
   while (over() && guard-- > 0) {
@@ -107,20 +122,29 @@ export function trimToFit(items, targetMin, { region = 'upper', exMap = new Map(
     if (lowest._p < 8) {
       list.splice(list.indexOf(lowest), 1);
       dropped.push(lowest);
+      dropPartner(lowest);
       removed.push({ exerciseId: lowest.exerciseId, name: nameOf(lowest), sets: lowest._origSets, reason: 'acessório — fica para um dia com mais tempo' });
       continue;
     }
     const cut = candidates.filter((x) => x.sets > 2).sort((a, b) => a._p - b._p || b._i - a._i)[0];
-    if (cut) { cut.sets -= 1; continue; }
+    if (cut) {
+      cut.sets -= 1;
+      // o par de um bi-set anda junto
+      const mate = list.find((x) => x !== cut && pairOf(x, cut));
+      if (mate && mate.sets > 2) mate.sets = cut.sets;
+      continue;
+    }
     list.splice(list.indexOf(lowest), 1);
     dropped.push(lowest);
+    dropPartner(lowest);
     removed.push({ exerciseId: lowest.exerciseId, name: nameOf(lowest), sets: lowest._origSets, reason: 'não coube sem cortar descanso' });
   }
 
   // Repõe o que cabe: um acessório tirado cedo demais pode voltar se, depois
   // dos cortes, sobrou espaço — sem passar do tempo e na ordem de prioridade.
-  const fits = () => estimateItemsMinutes(list) <= targetMin + TOLERANCE_MIN;
-  for (const back of [...dropped].sort((a, b) => b._p - a._p)) {
+  // reposição tolera um pouco mais: o exercício volta se passar no máximo 2 min
+  const fits = () => estimateItemsMinutes(list) <= targetMin + TOLERANCE_MIN + 1;
+  for (const back of [...dropped].filter((x) => x.technique !== 'biset').sort((a, b) => b._p - a._p)) {
     const pos = list.findIndex((x) => x._i > back._i);
     const at = pos === -1 ? list.length : pos;
     list.splice(at, 0, back);
@@ -166,11 +190,39 @@ function isHard(plan) {
  */
 export function allocateDay({
   budget, region, prepMin = 0, template, cardioPlan = null, cardioFirst = false, cardioPlans = [], exMap = new Map(),
+  boost = null,
 }) {
-  const items = template?.items || [];
   const notes = [];
   const segments = [];
+  let items = (template?.items || []).map((x) => ({ ...x }));
+
+  // Sessão curta (30–40 min): o descanso dos ISOLADORES encolhe um pouco e
+  // isoladores vizinhos de músculos diferentes viram bi-set. O descanso dos
+  // compostos e o primeiro exercício não mudam — é onde a carga mora.
+  if (budget <= 40 && region !== 'core') {
+    let changed = false;
+    items = items.map((x, i) => {
+      const ex = exMap.get(x.exerciseId);
+      const iso = ISOLATION_IDS.has(x.exerciseId) || ['Bíceps', 'Tríceps', 'Panturrilha', 'Core'].includes(ex?.muscleGroup);
+      if (i > 0 && iso && (x.restSec ?? 90) > 45 && !x.timeBased) { changed = true; return { ...x, restSec: Math.max(45, Math.round((x.restSec ?? 90) * 0.75)) }; }
+      return x;
+    });
+    for (let i = 1; i < items.length - 1; i += 1) {
+      const a = items[i]; const b = items[i + 1];
+      const ga = exMap.get(a.exerciseId)?.muscleGroup; const gb = exMap.get(b.exerciseId)?.muscleGroup;
+      const plain = (x) => (!x.technique || x.technique === 'reps') && !x.timeBased;
+      const isoA = ISOLATION_IDS.has(a.exerciseId) || ['Bíceps', 'Tríceps', 'Core'].includes(ga);
+      const isoB = ISOLATION_IDS.has(b.exerciseId) || ['Bíceps', 'Tríceps', 'Core'].includes(gb);
+      if (plain(a) && plain(b) && isoA && isoB && ga !== gb) {
+        items[i] = { ...a, technique: 'biset', bisetWith: b.exerciseId, autoBiset: true };
+        items[i + 1] = { ...b, technique: 'biset', autoBiset: true };
+        i += 1; changed = true;
+      }
+    }
+    if (changed) notes.push('Sessão curta: isoladores com descanso um pouco menor e, onde dá, em bi-set (dois exercícios seguidos, um descanso). Compostos mantêm o descanso.');
+  }
   let chosenCardio = cardioPlan;
+  let runSkipped = false;
   let cardioMin = 0;
   let finishMin = 0;
   let strengthTarget;
@@ -201,7 +253,18 @@ export function allocateDay({
   } else {
     const available = budget - prepMin;
     strengthTarget = available;
-    if (cardioPlan) {
+    const fullStrength = estimateItemsMinutes(items);
+    if (cardioPlan?.strict || (cardioPlan?.program && String(cardioPlan.id).startsWith('th-run'))) {
+      // corrida da planilha: entra INTEIRA ou não entra — meio intervalado
+      // não é a sessão da progressão. Com pouco tempo, a musculação manda.
+      const need = cardioPlan.totalMin;
+      if (available >= fullStrength + need) strengthTarget = fullStrength;
+      else if (budget >= 90 && available - need >= fullStrength * 0.75) strengthTarget = available - need;
+      else {
+        strengthTarget = available;
+        runSkipped = true;
+      }
+    } else if (cardioPlan) {
       // superiores + cardio no mesmo dia: ~3/4 musculação, ~1/4 cardio
       const share = Math.round(available * 0.75);
       if (available - share >= MIN_CARDIO) strengthTarget = share;
@@ -211,6 +274,24 @@ export function allocateDay({
   const trimmed = strengthTarget > 0
     ? trimToFit(items, strengthTarget, { region, exMap })
     : { items: [], removed: items.map((it) => ({ exerciseId: it.exerciseId, name: exMap.get(it.exerciseId)?.namePt || it.exerciseId, sets: it.sets, reason: 'sem tempo hoje' })), reduced: [], minutes: 0, full: estimateItemsMinutes(items) };
+  // Compensação parcial de volume: grupo que ficou para trás na semana ganha
+  // +1 série em até alguns exercícios de hoje — só se couber no tempo.
+  const boosted = [];
+  if (boost && strengthTarget > 0) {
+    for (const [group, maxExtra] of Object.entries(boost)) {
+      let extra = 0;
+      for (const x of trimmed.items) {
+        if (extra >= maxExtra) break;
+        if (exMap.get(x.exerciseId)?.muscleGroup !== group || x.timeBased || x.technique === 'biset') continue;
+        x.sets += 1;
+        if (estimateItemsMinutes(trimmed.items) > strengthTarget + TOLERANCE_MIN) { x.sets -= 1; break; }
+        extra += 1;
+        boosted.push({ exerciseId: x.exerciseId, name: exMap.get(x.exerciseId)?.namePt || x.exerciseId, group });
+      }
+    }
+    trimmed.minutes = estimateItemsMinutes(trimmed.items);
+    if (boosted.length) notes.push(`Compensação da semana: +1 série em ${boosted.map((b) => b.name).join(', ')} (${[...new Set(boosted.map((b) => b.group.toLowerCase()))].join(', ')} ficou para trás num dia mais curto). Só parte do que faltou — sem acumular.`);
+  }
   const strengthMin = Math.round(trimmed.minutes);
 
   let free = 0;
@@ -228,7 +309,11 @@ export function allocateDay({
     free = left;
   } else {
     const left = Math.max(0, budget - prepMin - strengthMin);
-    if (cardioPlan) {
+    if (cardioPlan && runSkipped) {
+      notes.push(`A corrida da planilha (${cardioPlan.totalMin} min) não coube inteira em ${budget} min. A musculação vem primeiro; faça a corrida no domingo, no lugar da Zona 2, ou escolha 1H30.`);
+      cardioMin = 0;
+      free = left;
+    } else if (cardioPlan) {
       cardioMin = Math.min(cardioPlan.totalMin, left);
       if (cardioMin < MIN_CARDIO) {
         notes.push(`Cardio de hoje não coube em ${budget} min. Se puder, faça em outro momento do dia — ou escolha mais tempo.`);
@@ -275,6 +360,7 @@ export function allocateDay({
     items: trimmed.items,
     removed: trimmed.removed,
     reduced: trimmed.reduced,
+    boosted,
     fullStrengthMin: Math.round(trimmed.full),
     segments,
     notes,

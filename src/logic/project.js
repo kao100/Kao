@@ -19,27 +19,27 @@ export const PROJECT_WEEKS = 8;
 
 /** Exercícios-chave do projeto (o primeiro id com dados é o usado). */
 export const KEY_LIFTS = [
-  { key: 'supino', label: 'Supino reto', ids: ['machine-chest-press'] },
-  { key: 'inclinado', label: 'Supino inclinado', ids: ['incline-press'] },
-  { key: 'puxada', label: 'Puxada alta', ids: ['lat-pulldown'] },
-  { key: 'remada', label: 'Remada', ids: ['seated-cable-row', 'chest-supported-row'] },
-  { key: 'desenvolvimento', label: 'Desenvolvimento', ids: ['shoulder-press'] },
+  { key: 'supino', label: 'Supino reto', ids: ['barbell-bench-press', 'db-bench-press', 'machine-chest-press'] },
+  { key: 'inclinado', label: 'Supino inclinado', ids: ['db-incline-press', 'incline-press'] },
+  { key: 'puxada', label: 'Puxada alta', ids: ['lat-pulldown', 'assisted-pull-up'] },
+  { key: 'remada', label: 'Remada', ids: ['seated-cable-row', 't-bar-row', 'barbell-row', 'chest-supported-row'] },
+  { key: 'desenvolvimento', label: 'Ombros', ids: ['arnold-press', 'shoulder-press', 'lateral-raise'] },
 ];
 
 /** Referência inicial de séries efetivas por semana (ajustável pelo desempenho). */
 export const WEEKLY_TARGETS = [
-  { group: 'Peito', min: 10, max: 14 },
-  { group: 'Costas', min: 12, max: 16 },
-  { group: 'Ombros', min: 9, max: 16 },
-  { group: 'Bíceps', min: 8, max: 14 },
-  { group: 'Tríceps', min: 8, max: 14 },
+  { group: 'Peito', min: 10, max: 16 },
+  { group: 'Costas', min: 12, max: 18 },
+  { group: 'Ombros', min: 8, max: 14 },
+  { group: 'Bíceps', min: 6, max: 10 },
+  { group: 'Tríceps', min: 6, max: 10 },
 ];
 
 export const PRINCIPLES = [
   'Definição não é treinar com muitas repetições e pouca carga. Ela vem de músculo maior (carga progressiva, perto da falha) e de menos gordura (alimentação e gasto diário).',
   'Volume com critério: aumentar séries sem conseguir progredir não ajuda — o app só sugere mais quando as cargas sobem e a recuperação acompanha.',
   'Abdômen aparece com a redução gradual da gordura total. Treinar abdômen fortalece; não "queima" a barriga localmente.',
-  'Pernas e joelho continuam no plano: o fortalecimento é saúde e também estética de proporção.',
+  'Pernas continuam no plano (terça e sábado): proporção e desempenho no futebol.',
 ];
 
 export function projectStatus(project, date = today()) {

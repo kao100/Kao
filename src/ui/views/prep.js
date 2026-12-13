@@ -106,7 +106,7 @@ function overviewView(state, ctx, { onExit }) {
     ...(prep.notes || []).map((n) => safetyNote(capitalize(n), 'info')),
 
     h('p.muted', { style: { fontSize: '13px' } },
-      'Tudo dinâmico: sem alongamento estático longo antes da musculação. Amplitude sempre confortável — o aquecimento prepara o joelho para a carga, não testa a dor.'),
+      'Aquecimento da planilha do Time Híbrido + séries preparatórias calculadas da sua última carga. Tudo dinâmico: sem alongamento estático longo antes da musculação.'),
 
     h('button.btn.btn--primary.btn--lg.btn--block', { onClick: start }, '▶  INICIAR PREPARAÇÃO'),
     h('button.btn.btn--quiet.btn--block', { onClick: skip }, 'Já estou aquecido — pular'),
@@ -211,6 +211,7 @@ function stepView(state, ctx, { onExit }) {
     ),
 
     step.goal ? h('p.muted', { style: { fontSize: '13.5px' } }, step.goal) : null,
+    step.adapted ? h('div.pill', 'adaptação personalizada') : null,
 
     ...(step.drills || []).map(drillCard),
 
@@ -236,7 +237,7 @@ function drillCard(d) {
       ),
       d.dose ? h('div.pill', { style: { marginTop: '4px' } }, d.dose) : null,
       h('ol.steps', { style: { marginTop: '8px' } }, ...(d.how || []).map((t) => h('li', t))),
-      d.knee ? h('div.safety', { style: { marginTop: '6px' } }, `🦵 ${d.knee}`) : null,
+      d.video ? h('a.btn.btn--sm.btn--flame', { href: d.video, target: '_blank', rel: 'noopener', style: { marginTop: '8px' } }, '▶ Vídeo da planilha') : null,
     ),
   );
 }
